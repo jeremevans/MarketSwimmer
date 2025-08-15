@@ -5,6 +5,16 @@ import glob
 from pathlib import Path
 
 class OwnerEarningsCalculator:
+    def _calculate_owner_earnings_value(self, net_income, depreciation, capex, wc_change, *, is_bank=False, is_insurance=False):
+        """
+        Centralized calculation for owner earnings.
+        For banks/insurance: OE = Net Income + Depreciation - |CapEx|
+        For non-banks:      OE = Net Income + Depreciation - |CapEx| - WC Change
+        """
+        if is_bank or is_insurance:
+            return net_income + depreciation - abs(capex)
+        else:
+            return net_income + depreciation - abs(capex) - wc_change
     """
     Calculate Warren Buffett's Owner Earnings from financial statement data.
     
@@ -812,26 +822,27 @@ class OwnerEarningsCalculator:
                 capex = self.owner_earnings_data.get('capex', {}).get(year, 0)
                 wc_change = self.owner_earnings_data.get('working_capital_change', {}).get(year, 0)
 
-                # Always use forced logic for banks/insurance if set
+                # Determine calculation path
                 if self.force_bank or self.force_insurance:
-                    owner_earnings_value = net_income + depreciation - abs(capex)
+                    owner_earnings_value = self._calculate_owner_earnings_value(
+                        net_income, depreciation, capex, wc_change,
+                        is_bank=self.force_bank, is_insurance=self.force_insurance
+                    )
                     if self.force_bank:
                         print(f"   [BANK] Forced banking methodology (excluding working capital changes)")
                     if self.force_insurance:
                         print(f"   [INSURANCE] Forced insurance methodology (excluding working capital changes)")
                 else:
-                    # Calculate owner earnings with industry-specific adjustments
                     is_insurance_company = self._detect_insurance_company()
                     is_bank = self._detect_bank()
-
+                    owner_earnings_value = self._calculate_owner_earnings_value(
+                        net_income, depreciation, capex, wc_change,
+                        is_bank=is_bank, is_insurance=is_insurance_company
+                    )
                     if is_insurance_company:
-                        owner_earnings_value = net_income + depreciation - abs(capex)
                         print(f"   [INSURANCE] Using insurance company methodology (excluding working capital changes)")
                     elif is_bank:
-                        owner_earnings_value = net_income + depreciation - abs(capex)
                         print(f"   [BANK] Using banking methodology (excluding working capital changes)")
-                    else:
-                        owner_earnings_value = net_income + depreciation - abs(capex) - wc_change
 
                 owner_earnings[year] = {
                     'net_income': net_income,
@@ -1048,33 +1059,28 @@ class OwnerEarningsCalculator:
         """Calculate owner earnings using annual financial data."""
         # Set preference for annual data processing
         self.preferred_data_type = 'Annual'
-        
         # Load annual data specifically
         self.load_financial_statements_by_type('Annual')
         owner_earnings = self.calculate_owner_earnings()
-        
         # Convert to DataFrame for consistency with workflow expectations
         if owner_earnings:
             df_data = []
+            is_bank = self.force_bank or self._detect_bank()
             for year, data in owner_earnings.items():
-                # Always exclude working capital for banks/insurance in CSV, regardless of detection or flag
-                is_bank_or_insurance = self.force_bank or self.force_insurance
-                # Try to detect if the company is a bank or insurance if not forced
-                if not is_bank_or_insurance:
-                    try:
-                        is_bank_or_insurance = self._detect_bank() or self._detect_insurance_company()
-                    except Exception:
-                        is_bank_or_insurance = False
-                if is_bank_or_insurance:
-                    owner_earnings_value = data['net_income'] + data['depreciation'] - abs(data['capex'])
-                else:
-                    owner_earnings_value = data['net_income'] + data['depreciation'] - abs(data['capex']) - data['working_capital_change']
+                oe_bank = self._calculate_owner_earnings_value(
+                    data['net_income'], data['depreciation'], data['capex'], data['working_capital_change'], is_bank=True)
+                oe_nonbank = self._calculate_owner_earnings_value(
+                    data['net_income'], data['depreciation'], data['capex'], data['working_capital_change'], is_bank=False, is_insurance=False)
+                # Populate 'Owner Earnings' with the correct value
+                owner_earnings_value = oe_bank if is_bank else oe_nonbank
                 row = {
                     'Period': year,
                     'Net Income': data['net_income'],
                     'Depreciation': data['depreciation'],
                     'CapEx': data['capex'],
                     'Working Capital Change': data['working_capital_change'],
+                    'Owner Earnings (Bank)': oe_bank,
+                    'Owner Earnings (Non-Bank)': oe_nonbank,
                     'Owner Earnings': owner_earnings_value
                 }
                 df_data.append(row)
@@ -1088,32 +1094,28 @@ class OwnerEarningsCalculator:
         """Calculate owner earnings using quarterly financial data."""
         # Set preference for quarterly data processing
         self.preferred_data_type = 'Quarterly'
-        
-        # Load quarterly data specifically  
+        # Load quarterly data specifically
         self.load_financial_statements_by_type('Quarterly')
         owner_earnings = self.calculate_owner_earnings()
-        
         # Convert to DataFrame for consistency with workflow expectations
         if owner_earnings:
             df_data = []
+            is_bank = self.force_bank or self._detect_bank()
             for period, data in owner_earnings.items():
-                # Always exclude working capital for banks/insurance in CSV, regardless of detection or flag
-                is_bank_or_insurance = self.force_bank or self.force_insurance
-                if not is_bank_or_insurance:
-                    try:
-                        is_bank_or_insurance = self._detect_bank() or self._detect_insurance_company()
-                    except Exception:
-                        is_bank_or_insurance = False
-                if is_bank_or_insurance:
-                    owner_earnings_value = data['net_income'] + data['depreciation'] - abs(data['capex'])
-                else:
-                    owner_earnings_value = data['net_income'] + data['depreciation'] - abs(data['capex']) - data['working_capital_change']
+                oe_bank = self._calculate_owner_earnings_value(
+                    data['net_income'], data['depreciation'], data['capex'], data['working_capital_change'], is_bank=True)
+                oe_nonbank = self._calculate_owner_earnings_value(
+                    data['net_income'], data['depreciation'], data['capex'], data['working_capital_change'], is_bank=False, is_insurance=False)
+                # Populate 'Owner Earnings' with the correct value
+                owner_earnings_value = oe_bank if is_bank else oe_nonbank
                 row = {
                     'Period': period,
                     'Net Income': data['net_income'],
                     'Depreciation': data['depreciation'],
                     'CapEx': data['capex'],
                     'Working Capital Change': data['working_capital_change'],
+                    'Owner Earnings (Bank)': oe_bank,
+                    'Owner Earnings (Non-Bank)': oe_nonbank,
                     'Owner Earnings': owner_earnings_value
                 }
                 df_data.append(row)

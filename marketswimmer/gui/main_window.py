@@ -1,13 +1,12 @@
 import sys
 import os
 import subprocess
-import threading
 from pathlib import Path
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QHBoxLayout, 
-                             QWidget, QPushButton, QLabel, QInputDialog, QTextEdit, 
-                             QMessageBox, QProgressBar, QFrame, QGroupBox, QGridLayout)
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer
-from PyQt6.QtGui import QFont, QIcon, QPalette, QColor, QTextCursor
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QHBoxLayout,
+                             QWidget, QPushButton, QLabel, QInputDialog, QTextEdit,
+                             QMessageBox, QProgressBar, QGroupBox, QGridLayout)
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QTextCursor
 
 # Optional logging - only import if available
 try:
@@ -414,7 +413,12 @@ class MarketSwimmerGUI(QMainWindow):
     def download_and_analyze(self):
         """Download financial data and perform owner earnings analysis with visualizations."""
         if not self.current_ticker:
-            QMessageBox.warning(self, "Warning", "Please select a ticker first.")
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Warning")
+            box.setText("Please select a ticker first.")
+            force_light_mode_dialog(box)
+            box.exec()
             return
             
         log_gui_event("BUTTON_CLICK", "Download & Process Data button clicked")
@@ -477,45 +481,48 @@ class MarketSwimmerGUI(QMainWindow):
         if not self.current_ticker:
             QMessageBox.warning(self, "Warning", "Please select a ticker first.")
             return
-            
+
         log_gui_event("BUTTON_CLICK", "Calculate Fair Value button clicked")
         logger.info(f"Starting fair value calculation for ticker: {self.current_ticker}")
-        
+
         # Check if owner earnings data exists
         data_folder = Path("data")
         clean_ticker = self.current_ticker.replace('.', '_').upper()
         annual_file = data_folder / f"owner_earnings_annual_{clean_ticker.lower()}.csv"
-        
+
         if not annual_file.exists():
             QMessageBox.warning(self, "Missing Data", 
-                              f"Owner earnings data not found for {self.current_ticker}.\n"
-                              f"Please calculate owner earnings first.")
+                                f"Owner earnings data not found for {self.current_ticker}.\n"
+                                f"Please calculate owner earnings first.")
             return
-        
+
         # Ask user which analysis mode they want
         from PyQt6.QtWidgets import QMessageBox
-        reply = QMessageBox.question(self, "Fair Value Analysis Mode", 
-                                   "Choose your fair value analysis method:\n\n"
-                                   "• YES: Enhanced Analysis (Recommended)\n"
-                                   "  - Automatic preferred stock detection\n"
-                                   "  - Insurance company methodology\n"
-                                   "  - Comprehensive scenario analysis\n"
-                                   "  - Detailed balance sheet breakdown\n\n"
-                                   "• NO: Manual Analysis (Legacy)\n"
-                                   "  - Enter values manually\n"
-                                   "  - Basic calculation only",
-                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                   QMessageBox.StandardButton.Yes)
-        
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("Fair Value Analysis Mode")
+        dialog.setText("Choose your fair value analysis method:\n\n"
+                      "• YES: Enhanced Analysis (Recommended)\n"
+                      "  - Automatic preferred stock detection\n"
+                      "  - Insurance company methodology\n"
+                      "  - Comprehensive scenario analysis\n"
+                      "  - Detailed balance sheet breakdown\n\n"
+                      "• NO: Manual Analysis (Legacy)\n"
+                      "  - Enter values manually\n"
+                      "  - Basic calculation only")
+        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        dialog.setDefaultButton(QMessageBox.StandardButton.Yes)
+        force_light_mode_dialog(dialog)
+        reply = dialog.exec()
         use_enhanced_analysis = (reply == QMessageBox.StandardButton.Yes)
-        
+
         if use_enhanced_analysis:
             # Use enhanced analysis - no additional inputs needed
             self.console_output.append(f"\n>> Starting enhanced fair value analysis for {self.current_ticker}...")
             self.console_output.append(f">> This includes automatic balance sheet detection and scenario analysis")
-            
+
             command = f'python -m marketswimmer enhanced-fair-value {self.current_ticker} --no-report'
-            
+
         else:
             # Legacy manual mode
             # Get growth rate (always required)
@@ -524,25 +531,28 @@ class MarketSwimmerGUI(QMainWindow):
                                                      0.02, -0.1, 0.2, 3)
             if not ok1:
                 return
-            
+
             # Ask if user wants to use automatic extraction or manual input
-            reply2 = QMessageBox.question(self, "Data Input Mode", 
-                                       "Do you want to automatically extract balance sheet data from downloaded files?\n\n"
-                                       "• YES: Auto-extract cash, debt, and shares from XLSX files\n"
-                                       "• NO: Manually enter values",
-                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                       QMessageBox.StandardButton.Yes)
-            
+            dialog2 = QMessageBox(self)
+            dialog2.setIcon(QMessageBox.Icon.Question)
+            dialog2.setWindowTitle("Data Input Mode")
+            dialog2.setText("Do you want to automatically extract balance sheet data from downloaded files?\n\n"
+                            "• YES: Auto-extract cash, debt, and shares from XLSX files\n"
+                            "• NO: Manually enter values")
+            dialog2.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            dialog2.setDefaultButton(QMessageBox.StandardButton.Yes)
+            force_light_mode_dialog(dialog2)
+            reply2 = dialog2.exec()
             use_auto_extraction = (reply2 == QMessageBox.StandardButton.Yes)
-            
+
             # Build command based on mode
             if use_auto_extraction:
                 self.console_output.append(f"\n>> Calculating fair value for {self.current_ticker} (AUTO-EXTRACTION MODE)...")
                 self.console_output.append(f">> Growth Rate: {growth_rate:.1%}")
                 self.console_output.append(f">> Auto-extracting cash, debt, and shares from downloaded data...")
-                
+
                 command = (f'python -m marketswimmer fair-value --ticker {self.current_ticker} '
-                          f'--growth {growth_rate}')
+                           f'--growth {growth_rate}')
             else:
                 # Manual input mode - get all values
                 cash_investments, ok2 = QInputDialog.getDouble(self, "Cash & Investments", 
@@ -550,35 +560,35 @@ class MarketSwimmerGUI(QMainWindow):
                                                               0, 0, 1e12, 0)
                 if not ok2:
                     return
-                    
+
                 total_debt, ok3 = QInputDialog.getDouble(self, "Total Debt", 
                                                         "Enter total debt ($):", 
                                                         0, 0, 1e12, 0)
                 if not ok3:
                     return
-                    
+
                 shares_millions, ok4 = QInputDialog.getDouble(self, "Shares Outstanding", 
                                                              "Enter shares outstanding (millions):", 
                                                              1000, 1, 100000, 0)
                 if not ok4:
                     return
-                
+
                 self.console_output.append(f"\n>> Calculating fair value for {self.current_ticker} (MANUAL MODE)...")
                 self.console_output.append(f">> Growth Rate: {growth_rate:.1%}")
                 self.console_output.append(f">> Cash & Investments: ${cash_investments:,.0f}")
                 self.console_output.append(f">> Total Debt: ${total_debt:,.0f}")
                 self.console_output.append(f">> Shares Outstanding: {shares_millions:,.0f}M")
-                
+
                 command = (f'python -m marketswimmer fair-value --ticker {self.current_ticker} '
-                          f'--growth {growth_rate} '
-                          f'--cash {cash_investments} '
-                          f'--debt {total_debt} '
-                          f'--shares {shares_millions} '
-                          f'--manual')
-        
+                           f'--growth {growth_rate} '
+                           f'--cash {cash_investments} '
+                           f'--debt {total_debt} '
+                           f'--shares {shares_millions} '
+                           f'--manual')
+
         self.disable_buttons()
         self.show_progress()
-        
+
         self.worker_thread = WorkerThread(command, timeout=120)  # Increased timeout for enhanced analysis
         self.worker_thread.output_signal.connect(self.update_console)
         self.worker_thread.finished_signal.connect(self.on_fair_value_finished)
@@ -587,7 +597,12 @@ class MarketSwimmerGUI(QMainWindow):
 
     def create_visualizations(self):
         if not self.current_ticker:
-            QMessageBox.warning(self, "Warning", "Please select a ticker first.")
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Warning")
+            box.setText("Please select a ticker first.")
+            force_light_mode_dialog(box)
+            box.exec()
             return
             
         log_gui_event("BUTTON_CLICK", "Create Visualizations button clicked")
@@ -803,38 +818,41 @@ class MarketSwimmerGUI(QMainWindow):
     def run_cleanup(self):
         """Run the cleanup script to remove analysis artifacts"""
         log_gui_event("BUTTON_CLICK", "Cleanup Analysis button clicked")
-        
+
         # Ask for confirmation
-        reply = QMessageBox.question(self, "Confirm Cleanup", 
-                                   "This will remove all analysis artifacts:\n\n"
-                                   "• analysis_output/ folder (charts and reports)\n"
-                                   "• charts/ folder (visualizations)\n"
-                                   "• data/ folder (CSV files)\n"
-                                   "• downloaded_files/ folder (Excel files)\n"
-                                   "• All .txt report files\n\n"
-                                   "Are you sure you want to proceed?",
-                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                   QMessageBox.StandardButton.No)
-        
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("Confirm Cleanup")
+        dialog.setText("This will remove all analysis artifacts:\n\n"
+                      "• analysis_output/ folder (charts and reports)\n"
+                      "• charts/ folder (visualizations)\n"
+                      "• data/ folder (CSV files)\n"
+                      "• downloaded_files/ folder (Excel files)\n"
+                      "• All .txt report files\n\n"
+                      "Are you sure you want to proceed?")
+        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        dialog.setDefaultButton(QMessageBox.StandardButton.No)
+        force_light_mode_dialog(dialog)
+        reply = dialog.exec()
         if reply == QMessageBox.StandardButton.Yes:
             self.console_output.append("\n🧹 Starting cleanup process...")
             self.console_output.append(">> Removing analysis artifacts...")
-            
+
             try:
                 # Use the Python cleanup script
                 import shutil
                 import time
                 from pathlib import Path
-                
+
                 # Folders to remove
                 folders_to_remove = ["analysis_output", "charts", "data", "downloaded_files"]
-                
+
                 def remove_readonly(func, path, _):
                     """Error handler for Windows readonly files"""
                     import stat
                     os.chmod(path, stat.S_IWRITE)
                     func(path)
-                
+
                 for folder in folders_to_remove:
                     folder_path = Path(folder)
                     if folder_path.exists():
@@ -850,7 +868,7 @@ class MarketSwimmerGUI(QMainWindow):
                             try:
                                 import subprocess
                                 subprocess.run(['rmdir', '/s', '/q', str(folder_path)], 
-                                             shell=True, check=False)
+                                               shell=True, check=False)
                                 self.console_output.append(f"   ✓ Removed {folder}/ folder (using rmdir)")
                             except Exception as e2:
                                 self.console_output.append(f"   ❌ Could not remove {folder}/: {str(e2)}")
@@ -858,7 +876,7 @@ class MarketSwimmerGUI(QMainWindow):
                             self.console_output.append(f"   ❌ Could not remove {folder}/: {str(e)}")
                     else:
                         self.console_output.append(f"   - {folder}/ folder not found")
-                
+
                 # Remove .txt files (reports)
                 txt_files = list(Path(".").glob("*.txt"))
                 for txt_file in txt_files:
@@ -866,24 +884,54 @@ class MarketSwimmerGUI(QMainWindow):
                     if txt_file.name.lower() not in ["readme.txt", "license.txt", "requirements.txt"]:
                         txt_file.unlink()
                         self.console_output.append(f"   ✓ Removed {txt_file.name}")
-                
+
                 if not txt_files:
                     self.console_output.append("   - No .txt report files found")
-                
+
                 self.console_output.append("\n✅ Cleanup completed successfully!")
                 self.console_output.append(">> All analysis artifacts have been removed")
                 self.console_output.append(">> You can now run a fresh analysis")
-                
+
                 logger.info("Cleanup completed successfully")
-                
+
             except Exception as e:
                 error_msg = f"Cleanup failed: {str(e)}"
                 self.console_output.append(f"\n❌ ERROR: {error_msg}")
-                QMessageBox.critical(self, "Cleanup Error", f"Failed to cleanup files:\n{error_msg}")
+                box = QMessageBox(self)
+                box.setIcon(QMessageBox.Icon.Critical)
+                box.setWindowTitle("Cleanup Error")
+                box.setText(f"Failed to cleanup files:\n{error_msg}")
+                force_light_mode_dialog(box)
+                box.exec()
                 logger.error(error_msg)
         else:
             self.console_output.append(">> Cleanup cancelled by user")
             logger.info("Cleanup cancelled by user")
+
+# Utility function to force light mode on QMessageBox
+from PyQt6.QtGui import QPalette, QColor
+
+
+def force_light_mode_dialog(dialog):
+    palette = dialog.palette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#ffffff"))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor("#222222"))
+    palette.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
+    palette.setColor(QPalette.ColorRole.Text, QColor("#222222"))
+    palette.setColor(QPalette.ColorRole.Button, QColor("#f5f5f5"))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#222222"))
+    dialog.setPalette(palette)
+    dialog.setStyleSheet("QLabel{color:#222222;} QPushButton{color:#222222; background:#f5f5f5;}")
+
+# Patch all QMessageBox usages to force light mode
+# Example for question dialogs:
+# reply = QMessageBox.question(self, ...)
+# After creating the dialog, call force_light_mode_dialog(dialog)
+
+# Patch warning/info dialogs
+# Example:
+# box = QMessageBox(self)
+# force_light_mode_dialog(box)
 
 def main():
     log_function_entry("main()")

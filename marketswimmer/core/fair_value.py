@@ -72,34 +72,35 @@ class FairValueCalculator:
             return default_rate
     
     def load_owner_earnings_data(self, csv_file_path: str) -> bool:
+        print("[DEBUG] >>>>> ENTERED load_owner_earnings_data in core/fair_value.py <<<<<")
         """
         Load owner earnings data from MarketSwimmer CSV output.
-        
-        Args:
-            csv_file_path: Path to owner earnings CSV file
-            
-        Returns:
-            bool: True if data loaded successfully
+        Adds robust column aliasing and whitespace stripping.
         """
         try:
             df = pd.read_csv(csv_file_path)
             print(f"[DATA] Loaded owner earnings from: {Path(csv_file_path).name}")
             print(f"[INFO] Data shape: {df.shape}")
-            print(f"[INFO] Columns: {list(df.columns)}")
-            
+            # Strip whitespace from all column names for robustness
+            df.columns = [col.strip() for col in df.columns]
+            # Prefer Non-Bank, else Bank, for 'Owner Earnings'
+            if 'Owner Earnings' not in df.columns:
+                if 'Owner Earnings (Non-Bank)' in df.columns:
+                    df['Owner Earnings'] = df['Owner Earnings (Non-Bank)']
+                elif 'Owner Earnings (Bank)' in df.columns:
+                    df['Owner Earnings'] = df['Owner Earnings (Bank)']
+            print(f"[DEBUG] Columns in owner_earnings_df after loading: {list(df.columns)}")
             # Ensure we have the required columns
             required_cols = ['Period', 'Owner Earnings']
             if not all(col in df.columns for col in required_cols):
                 print(f"[ERROR] Missing required columns. Need: {required_cols}")
+                print(f"[DEBUG] Available columns: {list(df.columns)}")
                 return False
-            
             # Clean and sort data
             df = df.dropna(subset=['Owner Earnings'])
             df = df.sort_values('Period', ascending=False)  # Most recent first
-            
             self.owner_earnings_data = df
             print(f"[OK] Loaded {len(df)} periods of owner earnings data")
-            
             # Show recent data for verification
             print(f"[PREVIEW] Recent owner earnings:")
             for _, row in df.head(5).iterrows():
@@ -107,9 +108,7 @@ class FairValueCalculator:
                 earnings = row['Owner Earnings']
                 if pd.notna(earnings):
                     print(f"   {period}: ${earnings:,.0f}")
-            
             return True
-            
         except Exception as e:
             print(f"[ERROR] Failed to load owner earnings data: {e}")
             return False
