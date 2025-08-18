@@ -1,44 +1,36 @@
 # MarketSwimmer - Owner Earnings Analysis Tool 🏊‍♂️📈
 
-A comprehensive tool for analyzing Warren Buffett's "Owner Earnings" from financial statement data with **NEW Fair Value Calculation** using DCF methodology.
+A comprehensive Python tool for analyzing Warren Buffett's "Owner Earnings" from financial statement data, now with robust quarterly support, enhanced fair value calculation, and professional visualizations.
 
-## 🆕 **v2.2.3 - Fair Value Analysis**
+## 🚀 What's New in v2.5.2 (2025-08-16)
 
-**NEW FEATURE**: Calculate intrinsic fair value using Owner Earnings DCF methodology!
+- **Accurate Quarterly Analysis:** Full quarter-by-quarter extraction and charting (no more Q1-only bug!)
+- **Improved Fair Value DCF:** Enhanced scenario modeling and balance sheet adjustments
+- **Cleaner Repo & Packaging:** Streamlined for PyPI, with automated cleanup and build scripts
+- **GUI & CLI:** Modern PyQt6 GUI and powerful command-line interface
+- **Professional Visualizations:** Multiple chart types, improved color schemes, and export options
 
-- 📊 **DCF Analysis**: Uses 10-year average Owner Earnings as future cash flow
-- 💰 **Fair Value Calculation**: Discounts cash flows using 10-year Treasury rate
-- 🎯 **Scenario Analysis**: Conservative, Base Case, Optimistic, and Pessimistic valuations
-- 💡 **Balance Sheet Adjustments**: Accounts for cash, investments, and debt
-- 📈 **Per-Share Valuation**: Calculates intrinsic value per share
-- 🖥️ **GUI Integration**: Easy-to-use interface with input dialogs
-- 💻 **CLI Support**: Full command-line interface for power users
+## Key Features
 
-### Quick Fair Value Example:
+- 📊 **Owner Earnings & DCF Analysis:** 10-year average, scenario-based, and per-share valuation
+- 🗂️ **Automated Data Pipeline:** XLSX-to-CSV conversion, smart file detection, and logging
+- 🖥️ **GUI & CLI:** Easy-to-use interface and full command-line support
+- 📈 **Charts & Reports:** High-quality PNG charts and CSV exports for any ticker
+- 🔍 **Open Source & Extensible:** MIT licensed, Python 3.8+, easy to extend
 
-````bash
-# Calculate fair value for Apple
-ms fair-value --ticker AAPL --growth 0.03 --cash 100000000000 --debt 20000000000 --shares 15000
+## Quick Start
 
-# Or use the GUI
-ms gui
-```ketSwimmer - Owner Earnings Analysis Tool 🏊‍♂️📈
-
-A comprehensive tool for analyzing Warren Buffett's "Owner Earnings" from financial statement data.
-
-## � **v2.1.0 - What's New**
-
-✅ **Complete Data Processing Pipeline**: Automated XLSX-to-CSV conversion for seamless workflow
-✅ **Real Quarterly Data**: Proper quarter-by-quarter financial analysis (not just annual duplicates)
-✅ **Professional Visualizations**: 3 chart types with recent years focus
-✅ **Smart Download Detection**: Automatically detects XLSX files in Downloads folder
-✅ **Clean Color Scheme**: Improved white/blue theme for better readability
+```bash
+pip install marketswimmer
+marketswimmer gui
+marketswimmer analyze TICKER
+```
 
 ## 📦 **Installation**
 
 ```bash
 pip install marketswimmer
-````
+```
 
 ## � Quick Start
 

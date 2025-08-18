@@ -653,6 +653,73 @@ def shares_analysis(
     except Exception as e:
         console.print(f"[red]Error in shares analysis: {e}[/red]")
 
+
+# --- CLEANUP COMMAND ---
+@app.command()
+def cleanup():
+    """Remove all generated analysis artifacts and temporary files."""
+    import sys, os
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+    try:
+        import sys
+        import subprocess
+        import platform
+        import os
+
+        print("MarketSwimmer Cleanup Script")
+        print("Removing analysis output folders and text files...")
+
+        # On Windows, use cleanup.ps1 for robust folder deletion
+        if platform.system() == "Windows":
+            ps1_path = os.path.join(os.path.dirname(__file__), "..", "cleanup.ps1")
+            ps1_path = os.path.abspath(ps1_path)
+            try:
+                subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", ps1_path], check=True)
+            except Exception as e:
+                print(f"\u2717 Error running cleanup.ps1: {e}")
+        else:
+            # Fallback: existing Python cleanup logic for non-Windows
+            import shutil
+            import glob
+            from pathlib import Path
+
+            folders_to_delete = [
+                "analysis_output",
+                "charts",
+                "data",
+                "downloaded_files"
+            ]
+
+            for folder in folders_to_delete:
+                if os.path.exists(folder):
+                    print(f"Deleting folder: {folder}")
+                    try:
+                        shutil.rmtree(folder)
+                    except Exception as e:
+                        print(f"\u2717 Error deleting {folder}: {e}")
+                else:
+                    print(f"\u2713 Folder not found (already clean): {folder}")
+
+            # Delete all .txt files in the base directory
+            txt_files = glob.glob("*.txt")
+            if txt_files:
+                print("Deleting .txt files in base directory:")
+                for file in txt_files:
+                    print(f"  - {file}")
+                    try:
+                        os.remove(file)
+                    except Exception as e:
+                        print(f"\u2717 Error deleting {file}: {e}")
+                print(f"\u2713 Deleted {len(txt_files)} .txt files")
+            else:
+                print("\u2713 No .txt files found in base directory")
+
+            print("")
+            print("Cleanup completed successfully!")
+            print("All analysis output folders and text files have been removed.")
+    except Exception as e:
+        console.print(f"[red]Cleanup failed: {e}[/red]")
+
 def main():
     """Main entry point for the CLI."""
     app()

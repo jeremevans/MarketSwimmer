@@ -1,10 +1,12 @@
+
+
 import sys
 import os
 import subprocess
 from pathlib import Path
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QHBoxLayout,
                              QWidget, QPushButton, QLabel, QInputDialog, QTextEdit,
-                             QMessageBox, QProgressBar, QGroupBox, QGridLayout)
+                             QMessageBox, QProgressBar, QGroupBox, QGridLayout, QFileDialog)
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QTextCursor
 
@@ -155,6 +157,13 @@ class WorkerThread(QThread):
             self.error_signal.emit(error_msg)
 
 class MarketSwimmerGUI(QMainWindow):
+    def safe_console_append(self, text):
+        """Safely append text to the console if the widget exists."""
+        if hasattr(self, 'console_output') and self.console_output is not None:
+            try:
+                self.console_output.append(text)
+            except RuntimeError:
+                pass  # Widget was deleted
     def __init__(self):
         super().__init__()
         log_function_entry("MarketSwimmerGUI.__init__()")
@@ -223,10 +232,15 @@ class MarketSwimmerGUI(QMainWindow):
                 font-size: 13px;
                 color: #2c3e50;
             }
+
             QInputDialog {
                 background-color: #ffffff;
             }
         """)
+
+        # Progress bar: create first so it's always available
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setVisible(False)
 
         # Initialize UI
         self.init_ui()
@@ -358,7 +372,10 @@ class MarketSwimmerGUI(QMainWindow):
         self.console_output.setMinimumHeight(300)
         console_layout.addWidget(self.console_output)
         
-        # Clear console button
+
+        # Console action buttons (Clear, Save)
+        button_row = QHBoxLayout()
+
         clear_button = QPushButton("Clear Console")
         clear_button.clicked.connect(self.clear_console)
         clear_button.setStyleSheet("""
@@ -380,14 +397,50 @@ class MarketSwimmerGUI(QMainWindow):
                 color: #ffffff;
             }
         """)
-        console_layout.addWidget(clear_button)
-        
-        main_layout.addWidget(console_group)
-        
-        # Progress bar
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setVisible(False)
+        button_row.addWidget(clear_button)
+
+        save_log_button = QPushButton("Save Console Log")
+        save_log_button.clicked.connect(self.save_console_log)
+        save_log_button.setStyleSheet("""
+            QPushButton {
+                background-color: #ffffff;
+                border: 2px solid #2980b9;
+                color: #2980b9;
+                max-width: 180px;
+                padding: 8px 16px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #2980b9;
+                color: #ffffff;
+            }
+            QPushButton:pressed {
+                background-color: #2471a3;
+                border-color: #2471a3;
+                color: #ffffff;
+            }
+        """)
+        button_row.addWidget(save_log_button)
+
+        # Add progress bar after console group
         main_layout.addWidget(self.progress_bar)
+        console_layout.addLayout(button_row)
+        main_layout.addWidget(console_group)
+
+    def save_console_log(self):
+        """Save the current console output to a .txt file."""
+        text = self.console_output.toPlainText()
+        if not text.strip():
+            QMessageBox.information(self, "No Output", "Console is empty. Nothing to save.")
+            return
+        file_path, _ = QFileDialog.getSaveFileName(self, "Save Console Log", "console_log.txt", "Text Files (*.txt);;All Files (*)")
+        if file_path:
+            try:
+                with open(file_path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                QMessageBox.information(self, "Success", f"Console log saved to:\n{file_path}")
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to save log file:\n{e}")
         
         # Status bar
         self.statusBar().showMessage("Ready - Select a ticker to begin analysis")
@@ -405,7 +458,7 @@ class MarketSwimmerGUI(QMainWindow):
             # Enable complete analysis button
             self.complete_button.setEnabled(True)
             
-            self.console_output.append(f">> Ticker selected: {ticker}")
+            self.safe_console_append(f">> Ticker selected: {ticker}")
             self.statusBar().showMessage(f"Ticker selected: {ticker} - Ready for complete analysis")
             
             logger.info(f"Ticker selected: {ticker}")
@@ -424,17 +477,17 @@ class MarketSwimmerGUI(QMainWindow):
         log_gui_event("BUTTON_CLICK", "Download & Process Data button clicked")
         logger.info(f"Starting data download and analysis for ticker: {self.current_ticker}")
         
-        self.console_output.append(f"\n>> Starting data download and analysis for {self.current_ticker}...")
-        self.console_output.append("This will:")
-        self.console_output.append("  1. Download financial data from StockRow")
-        self.console_output.append("  2. Calculate owner earnings")
-        self.console_output.append("  3. Create visualizations")
-        self.console_output.append("🌐 Opening browser for download...")
-        self.console_output.append("📥 Will monitor Downloads folder for new XLSX files...")
-        self.console_output.append("⏱️ Timeout: 5 minutes (plenty of time for manual download)")
+        self.safe_console_append(f"\n>> Starting data download and analysis for {self.current_ticker}...")
+        self.safe_console_append("This will:")
+        self.safe_console_append("  1. Download financial data from StockRow")
+        self.safe_console_append("  2. Calculate owner earnings")
+        self.safe_console_append("  3. Create visualizations")
+        self.safe_console_append("🌐 Opening browser for download...")
+        self.safe_console_append("📥 Will monitor Downloads folder for new XLSX files...")
+        self.safe_console_append("⏱️ Timeout: 5 minutes (plenty of time for manual download)")
         self.disable_buttons()
         self.show_progress()
-        
+            
         # Use the modern CLI for data analysis with proper timeout (5 minutes)
         command = f'python -m marketswimmer analyze {self.current_ticker} --force'
         self.worker_thread = WorkerThread(command, timeout=300)  # 5 minutes like the original
@@ -451,19 +504,19 @@ class MarketSwimmerGUI(QMainWindow):
             
         log_gui_event("BUTTON_CLICK", "Complete Analysis button clicked")
         logger.info(f"Starting complete analysis for ticker: {self.current_ticker}")
-        
-        self.console_output.append(f"\n>> Starting COMPLETE analysis for {self.current_ticker}...")
-        self.console_output.append("This will run ALL steps in sequence:")
-        self.console_output.append("  1. Download financial data from StockRow")
-        self.console_output.append("  2. Calculate owner earnings")
-        self.console_output.append("  3. Calculate enhanced fair value (with balance sheet analysis)")
-        self.console_output.append("  4. Create visualizations")
-        self.console_output.append("  5. Generate shares and debt analysis")
-        self.console_output.append("🌐 Opening browser for download...")
-        self.console_output.append("📥 Will monitor Downloads folder for new XLSX files...")
-        self.console_output.append("⏱️ Timeout: 5 minutes (plenty of time for manual download)")
-        self.console_output.append("Please wait...\n")
-        
+            
+        self.safe_console_append(f"\n>> Starting COMPLETE analysis for {self.current_ticker}...")
+        self.safe_console_append("This will run ALL steps in sequence:")
+        self.safe_console_append("  1. Download financial data from StockRow")
+        self.safe_console_append("  2. Calculate owner earnings")
+        self.safe_console_append("  3. Calculate enhanced fair value (with balance sheet analysis)")
+        self.safe_console_append("  4. Create visualizations")
+        self.safe_console_append("  5. Generate shares and debt analysis")
+        self.safe_console_append("🌐 Opening browser for download...")
+        self.safe_console_append("📥 Will monitor Downloads folder for new XLSX files...")
+        self.safe_console_append("⏱️ Timeout: 5 minutes (plenty of time for manual download)")
+        self.safe_console_append("Please wait...\n")
+            
         self.disable_buttons()
         self.show_progress()
         

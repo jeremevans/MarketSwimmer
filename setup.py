@@ -19,10 +19,10 @@ def read_requirements():
 
 setup(
     name="marketswimmer",
-    version="2.4.1",
+    version="2.5.3",
     author="Jeremy Evans",
     author_email="jeremyevans@hey.com",
-    description="Warren Buffett's Owner Earnings Analysis Tool - Calculate true economic earnings for any stock",
+    description="Modern Python tool for Buffett's Owner Earnings, DCF fair value, and robust quarterly analysis.",
     long_description=read_readme(),
     long_description_content_type="text/markdown",
     url="https://github.com/jeremevans/MarketSwimmer",  # Update with your repo URL

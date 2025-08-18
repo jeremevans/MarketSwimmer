@@ -193,15 +193,24 @@ class OwnerEarningsCalculator:
         return None
     
     def _quarter_to_number(self, month_name):
-        """Convert month name to quarter number."""
-        if month_name.startswith('Dec'):
-            return 4
-        elif month_name.startswith('Sep'):
-            return 3
-        elif month_name.startswith('Jun'):
+        """Convert month name to quarter number (StockRow: Jan/Apr/Jul/Oct)."""
+        if month_name.startswith('Jan'):
+            return 1
+        elif month_name.startswith('Apr'):
             return 2
+        elif month_name.startswith('Jul'):
+            return 3
+        elif month_name.startswith('Oct'):
+            return 4
+        # Fallbacks for legacy/other formats
         elif month_name.startswith('Mar'):
             return 1
+        elif month_name.startswith('Jun'):
+            return 2
+        elif month_name.startswith('Sep'):
+            return 3
+        elif month_name.startswith('Dec'):
+            return 4
         else:
             return 1  # Default fallback
     
@@ -305,16 +314,27 @@ class OwnerEarningsCalculator:
                                         
                                         # For quarterly data, we'll use the year-end quarters (Dec) 
                                         # as the primary annual data points, but include all quarters
+                                        # PATCH: Support StockRow's Jan/Apr/Jul/Oct as Q1-Q4
                                         quarter_priority = 0
-                                        if month_part.startswith('Dec'):
-                                            quarter_priority = 4  # Highest priority for year-end
-                                        elif month_part.startswith('Sep'):
-                                            quarter_priority = 3  # Q3
-                                        elif month_part.startswith('Jun'):
-                                            quarter_priority = 2  # Q2
+                                        if month_part.startswith('Jan'):
+                                            quarter_priority = 1
+                                        elif month_part.startswith('Apr'):
+                                            quarter_priority = 2
+                                        elif month_part.startswith('Jul'):
+                                            quarter_priority = 3
+                                        elif month_part.startswith('Oct'):
+                                            quarter_priority = 4
+                                        # Fallbacks for legacy/other formats
                                         elif month_part.startswith('Mar'):
-                                            quarter_priority = 1  # Q1
-                                        
+                                            quarter_priority = 1
+                                        elif month_part.startswith('Jun'):
+                                            quarter_priority = 2
+                                        elif month_part.startswith('Sep'):
+                                            quarter_priority = 3
+                                        elif month_part.startswith('Dec'):
+                                            quarter_priority = 4
+                                        else:
+                                            quarter_priority = 0
                                         year_cols.append((col, year, quarter_priority, month_part))
                                         continue
                             

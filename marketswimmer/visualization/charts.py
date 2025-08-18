@@ -1,51 +1,90 @@
+# --- Minimal load_data helper ---
+def load_data(ticker):
+    """
+    Loads annual and quarterly data sheets for the given ticker from the latest Excel file.
+    Returns (annual_df, quarterly_df) or (None, None) if not found.
+    """
+    latest_file = find_latest_excel_file(ticker)
+    if not latest_file:
+        print(f"[ERROR] No Excel file found for ticker {ticker}")
+        return None, None
+    xl = pd.ExcelFile(latest_file)
+    # Try to find annual and quarterly sheets
+    annual_sheet = None
+    quarterly_sheet = None
+    for sheet in xl.sheet_names:
+        if ', A' in sheet and annual_sheet is None:
+            annual_sheet = sheet
+        if ', Q' in sheet and quarterly_sheet is None:
+            quarterly_sheet = sheet
+    if not annual_sheet or not quarterly_sheet:
+        print(f"[ERROR] Could not find both annual and quarterly sheets for {ticker}")
+        return None, None
+    annual_df = xl.parse(annual_sheet)
+    quarterly_df = xl.parse(quarterly_sheet)
+    return annual_df, quarterly_df
 import pandas as pd
 import matplotlib
 # Set non-interactive backend for headless operation - must be before pyplot import
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+
 # Ensure matplotlib is in non-interactive mode
 plt.ioff()
 import seaborn as sns
 import numpy as np
+from matplotlib.legend import Legend
 from datetime import datetime
 import os
 import glob
 import re
 import sys
+import itertools
 
-def is_bank_or_insurance(ticker):
+# --- Color palette helper (module level) ---
+COLOR_PALETTES = [plt.get_cmap('tab10'), plt.get_cmap('Set2'), plt.get_cmap('Dark2'), plt.get_cmap('tab20')]
+def get_distinct_color(i):
+    palette = COLOR_PALETTES[i // 10 % len(COLOR_PALETTES)]
+    return palette(i % palette.N)
+
+def is_bank_or_insurance(ticker, company_name=None):
     """
-    Simple bank/insurance detection for visualization purposes.
+    Improved bank/insurance detection for visualization purposes.
     Returns True if the company should exclude working capital from charts.
+    Checks ticker, company name, and known lists.
     """
     if not ticker:
         return False
-        
+
     ticker_upper = ticker.upper()
-    
+    name_upper = company_name.upper() if company_name else ""
+
     # Known bank tickers
     bank_keywords = [
         'BANK', 'BANCORP', 'BANC', 'FINANCIAL', 'TRUST', 'CREDIT', 'SAVINGS',
         'FARGO', 'CHASE', 'MORGAN', 'GOLDMAN', 'CITI', 'AMERICA'
     ]
-    
+
     # Insurance keywords
     insurance_keywords = [
-        'INSURANCE', 'INSUR', 'LIFE', 'MUTUAL', 'ASSURANCE', 'REINSURANCE'
+        'INSURANCE', 'INSUR', 'LIFE', 'MUTUAL', 'ASSURANCE', 'REINSURANCE', 'HEALTH', 'BENEFIT', 'UNDERWRITERS'
     ]
-    
-    # Check ticker symbols
+
+    # Check ticker and company name for keywords
     if any(keyword in ticker_upper for keyword in bank_keywords + insurance_keywords):
         return True
-        
-    # Common bank/insurance tickers
+    if any(keyword in name_upper for keyword in bank_keywords + insurance_keywords):
+        return True
+
+    # Common bank/insurance tickers (add UNH and other major insurers)
     financial_tickers = {
         'JPM', 'BAC', 'WFC', 'C', 'GS', 'MS', 'USB', 'PNC', 'TFC', 'SCHW',
         'BK', 'STT', 'NTRS', 'CFG', 'RF', 'KEY', 'FITB', 'HBAN', 'ZION',
         'MTB', 'CMA', 'EWBC', 'SIVB', 'WAL', 'PBCT', 'BRK.B', 'BRK.A',
-        'AIG', 'PRU', 'MET', 'AFL', 'ALL', 'TRV', 'PGR', 'CB', 'AXP'
+        'AIG', 'PRU', 'MET', 'AFL', 'ALL', 'TRV', 'PGR', 'CB', 'AXP',
+        'UNH', 'CI', 'HUM', 'ANTM', 'CNC', 'MMC', 'LNC', 'GL', 'AIZ', 'CNO', 'TMK', 'RGA', 'RE', 'WRB', 'L', 'AGO', 'RLI', 'SIGI', 'KMPR', 'ORI', 'AFG', 'PFG', 'UNM', 'VOYA', 'PRI', 'BHF', 'CINF', 'CNA', 'RNR', 'ACGL', 'MKL', 'WTM', 'AJG', 'BRO', 'AON', 'WTW', 'PRA', 'MCY', 'HIG', 'ERIE', 'FAF', 'NMIH', 'ESNT', 'MTG', 'GNW', 'AMBC', 'STC', 'FNF', 'FG', 'GLRE', 'AMG', 'LPLA', 'AMP', 'LNC', 'EQH', 'CRBG', 'BRP', 'SLF', 'MFC', 'GWO', 'IAG', 'FFH', 'PWF', 'MFC', 'GWO', 'IAG', 'FFH', 'PWF'
     }
-    
+
     return ticker_upper in financial_tickers
 
 def setup_plotting_style():
@@ -91,11 +130,22 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
     
     Args:
         ticker (str): Stock ticker symbol
+        output_dir (str): Directory to save analysis charts (now defaults to './charts')
+    
+    Returns:
+        bool: True if analysis was successful, False otherwise
+    """
+    """
+    Create comprehensive analysis of shares outstanding data from downloaded financial statements.
+    
+    Args:
+        ticker (str): Stock ticker symbol
     output_dir (str): Directory to save analysis charts (now defaults to './charts')
         
     Returns:
         bool: True if analysis was successful, False otherwise
     """
+    debt_df = None  # Ensure debt_df is always defined before use
     def parse_quarter_date(date_str):
         """Convert quarter strings like "Jun '25" to readable format"""
         try:
@@ -146,63 +196,63 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
         # Store stock price data for converting cash flow amounts to share counts
         stock_price_data = {}  # Will store {date: price} mapping
         
-        # Process each sheet - Use quarterly balance sheet AND cash flow data
+        # Process each sheet - Use quarterly balance sheet, cash flow, AND income statement data for shares
+        balance_sheet_metrics = [
+            'Common Stock (Net)',
+            'Retained Earnings',
+            'Treasury Stock',
+            'Common Equity (Total)',
+            'Shareholders Equity (Total)',
+            'Shareholders Equity and Liabilities (Total)',
+            'Shares (Common)'
+        ]
         for sheet_name in xl.sheet_names:
-            # Process quarterly balance sheet data for share counts and quarterly cash flow for issuance
-            if not ('q' in sheet_name.lower() and ('balance' in sheet_name.lower() or 'cash' in sheet_name.lower())):
-                print(f"Skipping sheet '{sheet_name}' - only using quarterly balance sheet and cash flow data")
+            # Only process sheets ending with ', Q' (case-insensitive, allowing for spaces), skip those ending with ', T' or ', A'
+            sheet_name_stripped = sheet_name.strip().lower().replace(' ', '')
+            if sheet_name_stripped.endswith(',t'):
+                print(f"Skipping sheet '{sheet_name}' - is a T sheet")
                 continue
-                
+            if sheet_name_stripped.endswith(',a'):
+                print(f"Skipping sheet '{sheet_name}' - is an A sheet")
+                continue
+            if not sheet_name_stripped.endswith(',q'):
+                print(f"Skipping sheet '{sheet_name}' - not a quarterly sheet")
+                continue
             try:
                 df = pd.read_excel(latest_file, sheet_name=sheet_name)
                 print(f"Processing quarterly sheet: {sheet_name}")
-                
+
                 # Look for share-related metrics and debt activities in quarterly data
-                share_keywords = ['share', 'outstanding', 'diluted', 'basic', 'common', 'weighted', 'stock', 'issuance', 'issued', 'repurchase', 'buyback']
+                share_keywords = ['share', 'outstanding', 'diluted', 'basic', 'common', 'weighted', 'stock', 'issuance', 'issued', 'repurchase', 'buyback', 'stock']
                 debt_keywords = ['debt', 'borrowing', 'loan', 'bond', 'credit', 'financing']
                 all_keywords = share_keywords + debt_keywords
                 exclude_keywords = ['equity', 'liabilit', 'asset', 'book', 'value', 'price', 'market', 'treasury', 'common stock (net)', 'common stock net', 'financing cash flow']
-                
-                # Find rows with relevant keywords but exclude unwanted metrics
-                relevant_rows = df[df.iloc[:, 0].astype(str).str.contains('|'.join(all_keywords), case=False, na=False)]
-                if not relevant_rows.empty:
-                    # Filter out unwanted metrics
-                    filtered_rows = relevant_rows[~relevant_rows.iloc[:, 0].astype(str).str.contains('|'.join(re.escape(word) for word in exclude_keywords), case=False, na=False)]
-                    share_rows = filtered_rows
-                
-                if not share_rows.empty:
-                    print(f"Found {len(share_rows)} relevant metrics in {sheet_name}")
-                    for idx, row in share_rows.iterrows():
+
+                # Always include lines with 'stock' in the title for shares analysis
+                stock_rows = df[df.iloc[:, 0].astype(str).str.contains('stock', case=False, na=False)]
+                if 'income' in sheet_name_stripped:
+                    relevant_rows = df[df.iloc[:, 0].astype(str).str.contains('shares', case=False, na=False)]
+                else:
+                    relevant_rows = df[df.iloc[:, 0].astype(str).str.contains('|'.join(all_keywords), case=False, na=False)]
+                # Union with stock_rows (avoid duplicates)
+                if not stock_rows.empty:
+                    relevant_rows = pd.concat([relevant_rows, stock_rows]).drop_duplicates()
+
+                # Always include liability lines for debt analysis
+                liability_rows = df[df.iloc[:, 0].astype(str).str.contains('liabilit', case=False, na=False)]
+                if not liability_rows.empty:
+                    for idx, row in liability_rows.iterrows():
                         metric_name = str(row.iloc[0]).strip()
-                        
-                        # Additional filtering to ensure we only get relevant metrics
-                        if any(exclude_word in metric_name.lower() for exclude_word in ['equity', 'liabilit', 'asset', 'book', 'value', 'price', 'market', 'per share', 'ratio', 'treasury', 'common stock (net)', 'common stock net', 'financing cash flow', 'financing']):
+                        # Exclude rows with 'change in' in the title
+                        if 'change in' in metric_name.lower():
                             continue
-                            
-                        # Process relevant metric
                         values = row.iloc[1:].dropna()
-                        
-                        # Determine the type of metric
-                        is_share_issuance = any(keyword in metric_name.lower() for keyword in ['issuance', 'issued']) and 'share' in metric_name.lower()
-                        is_share_repurchase = any(keyword in metric_name.lower() for keyword in ['repurchase', 'buyback']) and 'share' in metric_name.lower()
-                        is_debt_issuance = any(keyword in metric_name.lower() for keyword in ['debt', 'borrowing', 'loan', 'bond']) and any(keyword in metric_name.lower() for keyword in ['issuance', 'issued', 'proceeds'])
-                        is_debt_repayment = any(keyword in metric_name.lower() for keyword in ['debt', 'borrowing', 'loan', 'bond']) and any(keyword in metric_name.lower() for keyword in ['repayment', 'payment', 'retire'])
-                        is_debt_metric = any(keyword in metric_name.lower() for keyword in ['long term debt', 'current part of debt', 'net debt', 'total debt', 'debt total'])
-                        is_share_count = any(keyword in metric_name.lower() for keyword in ['outstanding', 'diluted', 'basic', 'common shares']) and not is_debt_metric
-                        
-                        # Handle combined metrics like "Issuance/Purchase of Shares" 
-                        is_combined_share_activity = 'issuance' in metric_name.lower() and ('purchase' in metric_name.lower() or 'repurchase' in metric_name.lower())
-                        
-                        # Convert to numeric and store
                         numeric_values = []
                         dates = []
-                        
                         for i, val in enumerate(values):
                             try:
                                 if pd.notna(val) and str(val) != '—' and str(val) != '':
-                                    # Handle different number formats
                                     if isinstance(val, str):
-                                        # Remove commas, dollar signs, and other formatting
                                         clean_val = str(val).replace(',', '').replace('$', '').replace('%', '').strip()
                                         if clean_val and clean_val != '—':
                                             numeric_val = float(clean_val)
@@ -210,122 +260,61 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
                                             continue
                                     else:
                                         numeric_val = float(val)
-                                    
-                                    # Apply appropriate threshold based on metric type
-                                    should_include = False
-                                    if is_share_issuance or is_share_repurchase:
-                                        should_include = abs(numeric_val) > 1  # Very low threshold for share activities
-                                    elif is_debt_issuance or is_debt_repayment:
-                                        should_include = abs(numeric_val) > 10  # Low threshold for debt activities
-                                    elif is_share_count:
-                                        should_include = numeric_val > 1000  # Higher threshold for share counts
-                                    else:
-                                        should_include = numeric_val > 100  # Default threshold
-                                    
-                                    if should_include:
+                                    if numeric_val > 100:  # Only include significant liabilities
                                         numeric_values.append(numeric_val)
-                                        # Get the actual column header as date
                                         if i + 1 < len(df.columns):
                                             date_str = str(df.columns[i + 1])
-                                            # Parse and format the date
                                             formatted_date = parse_quarter_date(date_str)
                                             dates.append(formatted_date)
                                         else:
                                             dates.append(f"Period_{i+1}")
-                                        
                             except (ValueError, TypeError):
                                 continue
-                        
                         if numeric_values:
                             key = f"{sheet_name}_{metric_name}"
-                            
-                            # Handle combined share activity metrics (like "Issuance/Purchase of Shares")
-                            if is_combined_share_activity:
-                                # Split positive and negative values based on cash flow direction
-                                positive_values = []
-                                positive_dates = []
-                                negative_values = []
-                                negative_dates = []
-                                
-                                # Note: Share issuance/repurchase bars are currently disabled for cleaner analysis
-                                print(f"  Found combined metric '{metric_name}' - bars disabled for cleaner chart")
-                                
-                                for value, date in zip(numeric_values, dates):
-                                    if value > 0:  # Positive = Net Issuance
-                                        positive_values.append(value)
-                                        positive_dates.append(date)
-                                    elif value < 0:  # Negative = Net Repurchase
-                                        negative_values.append(abs(value))  # Store as positive amount
-                                        negative_dates.append(date)
-                                
-                                # Store positive cash flows as issuance (for potential future use)
-                                if positive_values:
-                                    issuance_data[f"{key}_positive"] = {
-                                        'values': positive_values,
-                                        'dates': positive_dates,
-                                        'sheet': sheet_name,
-                                        'metric': f"{metric_name} (Issuance)"
-                                    }
-                                
-                                # Store negative cash flows as repurchase (for potential future use)
-                                if negative_values:
-                                    repurchase_data[f"{key}_negative"] = {
-                                        'values': [-v for v in negative_values],  # Make negative for chart display
-                                        'dates': negative_dates,
-                                        'sheet': sheet_name,
-                                        'metric': f"{metric_name} (Repurchase)"
-                                    }
-                            
-                            # Store in appropriate data structure for single-purpose metrics
-                            elif is_share_issuance:
-                                issuance_data[key] = {
-                                    'values': numeric_values,
-                                    'dates': dates,
-                                    'sheet': sheet_name,
-                                    'metric': metric_name
-                                }
-                            elif is_share_repurchase:
-                                repurchase_data[key] = {
-                                    'values': [-abs(v) for v in numeric_values],  # Make negative for repurchases
-                                    'dates': dates,
-                                    'sheet': sheet_name,
-                                    'metric': metric_name
-                                }
-                            elif is_debt_issuance:
-                                debt_issuance_data[key] = {
-                                    'values': numeric_values,
-                                    'dates': dates,
-                                    'sheet': sheet_name,
-                                    'metric': metric_name
-                                }
-                            elif is_debt_repayment:
-                                debt_repayment_data[key] = {
-                                    'values': [-abs(v) for v in numeric_values],  # Make negative for repayments
-                                    'dates': dates,
-                                    'sheet': sheet_name,
-                                    'metric': metric_name
-                                }
-                            elif is_debt_metric:
-                                debt_metrics_data[key] = {
-                                    'values': numeric_values,
-                                    'dates': dates,
-                                    'sheet': sheet_name,
-                                    'metric': metric_name
-                                }
-                            else:
-                                shares_data[key] = {
-                                    'values': numeric_values,
-                                    'dates': dates,
-                                    'sheet': sheet_name,
-                                    'metric': metric_name
-                                }
-                            
-                            # Store for time series analysis
-                            if 'q' in sheet_name.lower():
-                                quarterly_data.extend([(d, v, metric_name) for d, v in zip(dates, numeric_values)])
-                            else:
-                                annual_data.extend([(d, v, metric_name) for d, v in zip(dates, numeric_values)])
-                                
+                            debt_metrics_data[key] = {
+                                'values': numeric_values,
+                                'dates': dates,
+                                'sheet': sheet_name,
+                                'metric': metric_name
+                            }
+                        # Store for time series analysis
+                        quarterly_data.extend([(d, v, metric_name) for d, v in zip(dates, numeric_values)])
+                # Store for time series analysis for shares
+                for idx, row in relevant_rows.iterrows():
+                    metric_name = str(row.iloc[0]).strip()
+                    values = row.iloc[1:].dropna()
+                    numeric_values = []
+                    dates = []
+                    for i, val in enumerate(values):
+                        try:
+                            if pd.notna(val) and str(val) != '—' and str(val) != '':
+                                if isinstance(val, str):
+                                    clean_val = str(val).replace(',', '').replace('$', '').replace('%', '').strip()
+                                    if clean_val and clean_val != '—':
+                                        numeric_val = float(clean_val)
+                                    else:
+                                        continue
+                                else:
+                                    numeric_val = float(val)
+                                numeric_values.append(numeric_val)
+                                if i + 1 < len(df.columns):
+                                    date_str = str(df.columns[i + 1])
+                                    formatted_date = parse_quarter_date(date_str)
+                                    dates.append(formatted_date)
+                                else:
+                                    dates.append(f"Period_{i+1}")
+                        except (ValueError, TypeError):
+                            continue
+                    if numeric_values:
+                        key = f"{sheet_name}_{metric_name}"
+                        shares_data[key] = {
+                            'values': numeric_values,
+                            'dates': dates,
+                            'sheet': sheet_name,
+                            'metric': metric_name
+                        }
+                        quarterly_data.extend([(d, v, metric_name) for d, v in zip(dates, numeric_values)])
             except Exception as e:
                 print(f"Warning: Could not process sheet {sheet_name}: {str(e)}")
                 continue
@@ -334,6 +323,42 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
             print(f"No relevant share or debt data found for {ticker}")
             return False
         
+        # --- DEBT CSV LOGIC ---
+        data_dir = os.path.abspath(os.path.join(output_dir, '..', 'data'))
+        os.makedirs(data_dir, exist_ok=True)
+        debt_csv_path = os.path.join(data_dir, f'{ticker}_debt_timeseries.csv')
+        debt_rows = []
+        # Include all metrics with 'debt' in the name except those with 'change in', and all liability lines except those with 'change in'
+        exclude_metrics = [
+            'shareholders equity and liabilities (total)',
+            'assets liabilities change (total)'
+        ]
+        for key, data in (debt_metrics_data or {}).items():
+            metric = data.get('metric', key)
+            metric_lower = metric.lower()
+            # Exclude unwanted metrics
+            if any(excl in metric_lower for excl in exclude_metrics):
+                continue
+            include_debt = 'debt' in metric_lower and 'change in' not in metric_lower
+            include_liability = 'liabilit' in metric_lower and 'change in' not in metric_lower
+            if include_debt or include_liability:
+                print(f"[DEBT EXPORT] Including: Sheet={data.get('sheet','?')}, Metric={metric}")
+                for date, value in zip(data.get('dates', []), data.get('values', [])):
+                    debt_rows.append({'Metric': metric, 'Date': date, 'Value': value})
+        # Always produce the debt CSV, even if empty
+        debt_df_export = pd.DataFrame(debt_rows)
+        # Deduplicate before export
+        if not debt_df_export.empty:
+            before = len(debt_df_export)
+            debt_df_export = debt_df_export.drop_duplicates(subset=['Date', 'Metric'], keep='first')
+            after = len(debt_df_export)
+            if after < before:
+                print(f"[EXPORT] Dropped {before - after} duplicate (Date, Metric) rows from debt export.")
+        debt_df_export.to_csv(debt_csv_path, index=False)
+        print(f"[EXPORT] Debt time series exported to: {debt_csv_path}")
+        if debt_df_export.empty:
+            print(f"[WARNING] Debt CSV was produced but is empty: {debt_csv_path}")
+
         # Extract stock price data from metrics ratios to convert cash flow amounts to share counts
         try:
             ratios_df = pd.read_excel(latest_file, sheet_name='Metrics Ratios, Q')
@@ -396,8 +421,302 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
             except:
                 return (2000, 1)
         
-        # CHART 1: SHARES ANALYSIS
-        if shares_data or issuance_data or repurchase_data:
+
+        # --- SHARES CSV LOGIC ---
+        data_dir = os.path.abspath(os.path.join(output_dir, '..', 'data'))
+        os.makedirs(data_dir, exist_ok=True)
+        shares_csv_path = os.path.join(data_dir, f'{ticker}_shares_timeseries.csv')
+
+        # --- Modularized shares CSV logic ---
+        INCLUDE_KEYWORDS = ['stock', 'share', 'issuance', 'repurchase', 'equity']
+        EXCLUDE_KEYWORDS = ['per share', 'shareholder equity']
+
+        def should_include_metric(metric: str, balance_sheet_metrics) -> bool:
+            """Return True if metric should be included in shares CSV export."""
+            metric_lower = metric.lower()
+            if any(ex in metric_lower for ex in EXCLUDE_KEYWORDS):
+                return False
+            if any(inc in metric_lower for inc in INCLUDE_KEYWORDS):
+                return True
+            if metric.strip() in balance_sheet_metrics:
+                return True
+            return False
+
+        def build_shares_rows(shares_data, issuance_data, repurchase_data, balance_sheet_metrics):
+            """Builds a list of dicts for shares CSV export."""
+            return [
+                {'Metric': metric, 'Date': date, 'Value': value}
+                for data_dict in [shares_data, issuance_data, repurchase_data]
+                for key, data in data_dict.items()
+                for metric in [data.get('metric', key)]
+                if should_include_metric(metric, balance_sheet_metrics)
+                for date, value in zip(data.get('dates', []), data.get('values', []))
+            ]
+
+        def export_shares_csv(shares_rows, shares_csv_path):
+            """Exports shares_rows to CSV, deduplicating and logging as needed."""
+            if not shares_rows:
+                return
+            shares_df_export = pd.DataFrame(shares_rows)
+            before = len(shares_df_export)
+            shares_df_export = shares_df_export.drop_duplicates(subset=['Date', 'Metric'], keep='first')
+            after = len(shares_df_export)
+            if after < before:
+                print(f"[EXPORT] Dropped {before - after} duplicate (Date, Metric) rows from shares export.")
+            shares_df_export.to_csv(shares_csv_path, index=False)
+            print(f"[EXPORT] Shares time series exported to: {shares_csv_path}")
+
+        shares_rows = build_shares_rows(shares_data, issuance_data, repurchase_data, balance_sheet_metrics)
+        export_shares_csv(shares_rows, shares_csv_path)
+
+        # Always use the exported shares time series CSV for chart generation if it exists
+        def load_and_check_shares_csv(shares_csv_path):
+            """Load shares CSV, print duplicate info, and return DataFrame or None."""
+            if not os.path.exists(shares_csv_path):
+                return None
+            try:
+                shares_df = pd.read_csv(shares_csv_path)
+                print(f"[INFO] Loaded shares time series from CSV: {shares_csv_path}")
+                dupes = shares_df.duplicated(subset=['Date', 'Metric'], keep=False)
+                if dupes.any():
+                    print("[DEBUG] Duplicates found in shares_df immediately after loading CSV:")
+                    print(shares_df.loc[dupes, ['Date', 'Metric', 'Value']])
+                else:
+                    print("[DEBUG] No duplicates in shares_df immediately after loading CSV.")
+                return shares_df
+            except Exception as e:
+                print(f"[ERROR] Failed to load shares CSV: {e}")
+                return None
+
+        shares_df = load_and_check_shares_csv(shares_csv_path)
+        print(f"[DEBUG] shares_df shape: {shares_df.shape if shares_df is not None else None}")
+        if shares_df is not None:
+            print(f"[DEBUG] shares_df head:\n{shares_df.head()}")
+
+        def load_and_check_debt_csv(debt_csv_path):
+            """Load debt CSV, print duplicate info, and return DataFrame or None."""
+            if not os.path.exists(debt_csv_path):
+                return None
+            try:
+                debt_df = pd.read_csv(debt_csv_path)
+                print(f"[INFO] Loaded debt time series from CSV: {debt_csv_path}")
+                dupes = debt_df.duplicated(subset=['Date', 'Metric'], keep=False)
+                if dupes.any():
+                    print("[DEBUG] Duplicates found in debt_df immediately after loading CSV:")
+                    print(debt_df.loc[dupes, ['Date', 'Metric', 'Value']])
+                else:
+                    print("[DEBUG] No duplicates in debt_df immediately after loading CSV.")
+                return debt_df
+            except Exception as e:
+                print(f"[ERROR] Failed to load debt CSV: {e}")
+                return None
+
+        debt_df = load_and_check_debt_csv(debt_csv_path)
+
+
+        # CHART 1: SHARES ANALYSIS (lines only, always include 'stock' lines)
+        if shares_df is not None and not shares_df.empty:
+            print("[DEBUG] Entering shares chart plotting block.")
+            # Debug: print duplicate (Date, Metric) pairs before deduplication
+            dupes = shares_df.duplicated(subset=['Date', 'Metric'], keep=False)
+            if dupes.any():
+                print("[DEBUG] Duplicate (Date, Metric) pairs in shares_df before pivot:")
+                print(shares_df.loc[dupes, ['Date', 'Metric', 'Value']])
+                before = len(shares_df)
+                shares_df = shares_df.drop_duplicates(subset=['Date', 'Metric'], keep='first')
+                after = len(shares_df)
+                print(f"[DEBUG] Dropped {before - after} duplicate rows from shares_df before pivot.")
+            else:
+                shares_df = shares_df.drop_duplicates(subset=['Date', 'Metric'], keep='first')
+            shares_pivot = shares_df.pivot(index='Date', columns='Metric', values='Value')
+            def quarter_sort_key(q):
+                try:
+                    qtr, yr = q.split()
+                    return (int(yr), int(qtr[1]))
+                except Exception:
+                    return (9999, 9)
+            sorted_dates = sorted(shares_pivot.index, key=quarter_sort_key)
+            shares_pivot = shares_pivot.loc[sorted_dates]
+            fig1, ax1 = plt.subplots(1, 1, figsize=(16, 10))
+            fig1.suptitle(f'{ticker.upper()} - Shares Outstanding & Equity Metrics', fontsize=24, fontweight='bold', y=0.98)
+            plt.subplots_adjust(top=0.90, right=0.78)
+
+            # --- Color palette helper (module level) ---
+            COLOR_PALETTES = [plt.get_cmap('tab10'), plt.get_cmap('Set2'), plt.get_cmap('Dark2'), plt.get_cmap('tab20')]
+            def get_distinct_color(i):
+                palette = COLOR_PALETTES[i // 10 % len(COLOR_PALETTES)]
+                return palette(i % palette.N)
+
+            lines_plotted = 0
+            y_min, y_max = None, None
+            for i, col in enumerate(shares_pivot.columns):
+                col_str = str(col).lower()
+                # Exclude any metric/column containing 'debt/equity' or 'shareholders equity and liabilities (total)'
+                if ('debt' in col_str and 'equity' in col_str) or 'shareholders equity and liabilities (total)' in col_str:
+                    continue
+                # Annotate legend: add '($)' for dollar values, '(shares)' for share counts
+                if any(x in col_str for x in ['value', 'equity', 'retained earnings', 'treasury', 'book', 'capital', 'cash', 'asset', 'liabilit', 'price', 'market']):
+                    legend_label = f"{col} ($)"
+                else:
+                    legend_label = f"{col} (shares)"
+                if shares_pivot[col].notna().any() and (shares_pivot[col] != 0).any():
+                    color = get_distinct_color(i)
+                    ax1.plot(shares_pivot.index, shares_pivot[col]/1e6, marker='o', label=legend_label, color=color, linewidth=2)
+                    lines_plotted += 1
+                    col_min = (shares_pivot[col]/1e6).min()
+                    col_max = (shares_pivot[col]/1e6).max()
+                    y_min = col_min if y_min is None else min(y_min, col_min)
+                    y_max = col_max if y_max is None else max(y_max, col_max)
+            if lines_plotted == 0:
+                ax1.text(0.5, 0.5, 'No data available for selected share metrics',
+                         transform=ax1.transAxes, fontsize=18, color='gray', ha='center', va='center')
+                ax1.set_ylim(0, 1)
+            else:
+                # Set y-axis to fit the data, including negative values
+                ax1.set_ylim(y_min * 1.1 if y_min < 0 else 0, y_max * 1.1 if y_max > 0 else 1)
+            ax1.set_xticks(range(len(shares_pivot.index)))
+            ax1.set_xticklabels(shares_pivot.index, rotation=45, ha='right')
+            ax1.set_xlabel('Time Period', fontsize=16, fontweight='bold')
+            ax1.set_ylabel('Shares (Millions)', fontsize=16, fontweight='bold')
+            ax1.grid(True, alpha=0.5, linestyle='--', linewidth=0.7)
+            ax1.set_facecolor('#f7f7f7')
+            handles1, labels1 = ax1.get_legend_handles_labels()
+            if lines_plotted > 0:
+                ax1.legend(handles1, labels1, bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=11, frameon=True, title='Share Metrics')
+            plt.tight_layout(rect=[0, 0, 1, 0.93])
+            shares_chart_path = os.path.join(output_dir, f'{ticker}_shares_analysis.png')
+            plt.savefig(shares_chart_path, dpi=300, bbox_inches='tight')
+            plt.close(fig1)
+            print(f"Shares chart saved to: {shares_chart_path}")
+        else:
+            print("[DEBUG] shares_df is empty or None, skipping shares chart plot.")
+
+        # CHART 2: DEBT ANALYSIS (lines only)
+        if debt_df is not None and not debt_df.empty:
+            # Debug: print duplicate (Date, Metric) pairs before deduplication
+            dupes = debt_df.duplicated(subset=['Date', 'Metric'], keep=False)
+            if dupes.any():
+                print("[DEBUG] Duplicate (Date, Metric) pairs in debt_df before pivot:")
+                print(debt_df.loc[dupes, ['Date', 'Metric', 'Value']])
+                before = len(debt_df)
+                debt_df = debt_df.drop_duplicates(subset=['Date', 'Metric'], keep='first')
+                after = len(debt_df)
+                print(f"[DEBUG] Dropped {before - after} duplicate rows from debt_df before pivot.")
+            else:
+                debt_df = debt_df.drop_duplicates(subset=['Date', 'Metric'], keep='first')
+            pivot_df = debt_df.pivot(index='Date', columns='Metric', values='Value')
+            def quarter_sort_key(q):
+                try:
+                    qtr, yr = q.split()
+                    return (int(yr), int(qtr[1]))
+                except Exception:
+                    return (9999, 9)
+            sorted_dates = sorted(pivot_df.index, key=quarter_sort_key)
+            pivot_df = pivot_df.loc[sorted_dates]
+            debt_timeline = list(pivot_df.index)
+            debt_date_to_x = {date: i for i, date in enumerate(debt_timeline)}
+            fig2, ax2 = plt.subplots(1, 1, figsize=(16, 10))
+            fig2.suptitle(f'{ticker.upper()} - Debt Activity Analysis', fontsize=24, fontweight='bold', y=0.98)
+            plt.subplots_adjust(top=0.90)
+            exclude_labels = [
+                'shareholders equity and liabilities (total)',
+                'assets liabilities change (total)'
+            ]
+            plot_cols = [col for col in pivot_df.columns if all(excl not in str(col).lower() for excl in exclude_labels)]
+            for i, col in enumerate(plot_cols):
+                color = get_distinct_color(i)
+                ax2.plot(pivot_df.index, pivot_df[col]/1e6, marker='o', label=col, color=color, linewidth=2)
+            # Remove excluded labels from legend
+            handles, labels = ax2.get_legend_handles_labels()
+            filtered = [
+                (h, l) for h, l in zip(handles, labels)
+                if all(excl not in str(l).lower() for excl in exclude_labels)
+            ]
+            if filtered:
+                handles, labels = zip(*filtered)
+                ax2.legend(handles, labels, bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=11, frameon=True, title='Debt Metrics & Activity')
+            # Add the explanatory note after the legend
+            explanation = (
+                "Abbreviations:\n"
+                "• TL = TC + TNC\n"
+                "• TC/TNC = sum(components)\n"
+                "(TL: Total Liabilities, TC: Total Current, TNC: Total Non-Current)"
+            )
+            # Place the note in the white space below the legend
+            plt.subplots_adjust(right=0.78)
+            fig2.text(0.80, 0.40, explanation, ha='left', va='top', fontsize=10, style='italic', alpha=0.8, transform=fig2.transFigure, wrap=True)
+            ax2.set_xticks(range(len(pivot_df.index)))
+            ax2.set_xticklabels(pivot_df.index, rotation=45, ha='right')
+            ax2.set_xlabel('Time Period', fontsize=16, fontweight='bold')
+            ax2.set_ylabel('Amount (Millions)', fontsize=16, fontweight='bold')
+            ax2.grid(True, alpha=0.5, linestyle='--', linewidth=0.7)
+            ax2.set_facecolor('#f7f7f7')
+            handles, labels = ax2.get_legend_handles_labels()
+            unique = dict()
+            for h, l in zip(handles, labels):
+                if l not in unique:
+                    unique[l] = h
+            ax2.legend(unique.values(), unique.keys(), bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=12, frameon=True, title='Debt Metrics & Activity')
+            plt.tight_layout(rect=[0, 0, 1, 0.93])
+            debt_chart_path = os.path.join(output_dir, f'{ticker}_debt_analysis.png')
+            plt.savefig(debt_chart_path, dpi=300, bbox_inches='tight')
+            print(f"Debt chart saved to: {debt_chart_path}")
+            plt.close(fig2)
+            # Ensure the figure is closed before any new chart is created
+
+            # CHART 1B: ISSUANCE/REPURCHASE BARS (separate chart)
+            if any('issuance' in col.lower() or 'repurchase' in col.lower() for col in pivot_df.columns):
+                fig1, ax1 = plt.subplots(1, 1, figsize=(16, 10))
+                fig1.suptitle(f'{ticker.upper()} - Shares Outstanding & Equity Metrics', fontsize=24, fontweight='bold', y=0.98)
+                plt.subplots_adjust(top=0.90)
+                lines_plotted = 0
+                y_min, y_max = None, None
+                for i, col in enumerate(shares_pivot.columns):
+                    if shares_pivot[col].notna().any() and (shares_pivot[col] != 0).any():
+                        color = get_distinct_color(i)
+                        ax1.plot(shares_pivot.index, shares_pivot[col]/1e6, marker='o', label=col, color=color, linewidth=2)
+                        lines_plotted += 1
+                        col_min = (shares_pivot[col]/1e6).min()
+                        col_max = (shares_pivot[col]/1e6).max()
+                        y_min = col_min if y_min is None else min(y_min, col_min)
+                        y_max = col_max if y_max is None else max(y_max, col_max)
+                    color = bar_palette(i % bar_palette.N)
+                    bar = ax2.bar(x, vals_plot, 0.6, label=col, color=color, alpha=0.7, zorder=2)
+                    for idx, val in enumerate(vals_plot):
+                        if abs(val) > 0:
+                            ax2.annotate(f"{val:.2f}", (idx, vals_plot[idx]), textcoords="offset points", xytext=(0,3), ha='center', fontsize=8, color=color)
+                for i, col in enumerate(repurchase_cols):
+                    vals = pivot_df[col].abs()
+                    vals_plot = []
+                    for idx, v in enumerate(vals):
+                        period = pivot_df.index[idx]
+                        price = stock_price_data.get(period)
+                        if price and price > 0:
+                            val_millions = v / price / 1e6
+                            vals_plot.append(val_millions)
+                        else:
+                            val_millions = v / 1e6 if vals.max() > 1e5 else v
+                            vals_plot.append(val_millions)
+                    color = bar_palette((i + len(issuance_cols)) % bar_palette.N)
+                    bar = ax2.bar(x, vals_plot, 0.6, label=col, color=color, alpha=0.7, zorder=2, bottom=None)
+                    for idx, val in enumerate(vals_plot):
+                        if abs(val) > 0:
+                            ax2.annotate(f"{val:.2f}", (idx, vals_plot[idx]), textcoords="offset points", xytext=(0,3), ha='center', fontsize=8, color=color)
+                ax2.set_xticks(range(len(pivot_df.index)))
+                ax2.set_xticklabels(pivot_df.index, rotation=45, ha='right')
+                ax2.set_xlabel("Time Period", fontsize=13, fontweight='bold')
+                ax2.set_ylabel("Issuance/Repurchase (Millions of Shares)", fontsize=13, fontweight='bold')
+                ax2.grid(True, alpha=0.3, linestyle='--', linewidth=0.7)
+                ax2.set_facecolor('#f7f7f7')
+                ax2.set_ylim(bottom=0)
+                handles2, labels2 = ax2.get_legend_handles_labels()
+                ax2.legend(handles2, labels2, bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=11, frameon=True, title='Issuance/Repurchase')
+                plt.tight_layout(rect=[0, 0, 1, 0.93])
+                issuance_chart_path = os.path.join(output_dir, f'{ticker}_issuance_repurchase_analysis.png')
+                plt.savefig(issuance_chart_path, dpi=300, bbox_inches='tight')
+                plt.close(fig2)
+                print(f"Issuance/Repurchase chart saved to: {issuance_chart_path}")
+        elif shares_data or issuance_data or repurchase_data:
             fig1, ax1 = plt.subplots(1, 1, figsize=(16, 10))
             fig1.suptitle(f'{ticker.upper()} - Shares Outstanding Analysis', fontsize=24, fontweight='bold', y=0.98)
             
@@ -418,21 +737,19 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
             else:
                 shares_timeline_recent = shares_timeline
             
-            # Plot share count lines
-            colors = plt.cm.Set1(np.linspace(0, 1, min(len(shares_data), 9)))
-            
+            # Enhanced color palette, line styles, and marker shapes for clarity
+            color_palette = plt.get_cmap('tab20')
+            line_styles = ['-', '--', '-.', ':']
+            marker_styles = ['o', 's', 'D', '^', 'v', '<', '>', 'P', 'X', '*', 'h', 'H', '+', 'x', 'd', '|', '_']
+            style_cycle = itertools.cycle([(c, ls, m) for c in color_palette.colors for ls in line_styles for m in marker_styles])
+            label_seen = set()
             for i, (key, data) in enumerate(shares_data.items()):
                 values = data['values']
                 dates = data['dates']
-
-                # Convert values to millions and sort by date chronologically
                 date_value_pairs = list(zip(dates, [v/1e6 for v in values]))
                 date_value_pairs.sort(key=lambda x: date_sort_key(x[0]))
-
-                # Always align to the last 12 quarters (even if missing data)
                 y_values = []
                 for date in shares_timeline_recent:
-                    # Find value for this date, or 0 if missing
                     found = False
                     for d, v in date_value_pairs:
                         if d == date:
@@ -442,243 +759,183 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
                     if not found:
                         y_values.append(0)
                 x_positions = list(range(len(shares_timeline_recent)))
-
                 if any(y_values):
                     label = data['metric'][:40] if len(data['metric']) <= 40 else data['metric'][:37] + '...'
-                    line_styles = ['-', '--', '-.', ':', '-', '--', '-.', ':', '-']
-                    line_style = line_styles[i % len(line_styles)]
+                    if label in label_seen:
+                        continue
+                    label_seen.add(label)
+                    color, line_style, marker = next(style_cycle)
+                    ax1.plot(x_positions, y_values, marker=marker, label=label, color=color,
+                           linewidth=2.5, markersize=7, linestyle=line_style, alpha=0.85)
+        
+            # Minimal, professional, clean shares chart
+            fig, ax = plt.subplots(figsize=(14, 8))
+            fig.suptitle(f"{ticker.upper()} - Shares Outstanding Analysis", fontsize=22, fontweight='bold', y=0.98)
+            ax.set_title("Historical Shares Outstanding (Millions)", fontsize=14, fontweight='normal', pad=12)
+            ax.text(0.5, 1.04, "Each line represents a unique share metric. Markers and colors distinguish metrics.",
+                    ha='center', va='center', transform=ax.transAxes, fontsize=11, style='italic', alpha=0.7)
 
-                    ax1.plot(x_positions, y_values, marker='o', label=label, color=colors[i % len(colors)],
-                           linewidth=3, markersize=6, linestyle=line_style, alpha=0.8)
-            
-            # Commented out share issuance and repurchase bars for cleaner analysis
-            # # Plot share issuance and repurchase bars
-            # bar_width = 0.6
-            # share_bar_data = {}
-            # 
-            # # Share issuance (positive, green bars) - Convert from dollars to shares
-            # for key, data in issuance_data.items():
-            #     for date, value in zip(data['dates'], data['values']):
-            #         if date in shares_date_to_x:
-            #             x_pos = shares_date_to_x[date]
-            #             if x_pos not in share_bar_data:
-            #                 share_bar_data[x_pos] = {'issuance': 0, 'repurchase': 0}
-            #             
-            #             # Convert from dollars to approximate shares using stock price
-            #             if date in stock_price_data and stock_price_data[date] > 0:
-            #                 shares_issued = value / stock_price_data[date]  # dollars / price per share = shares
-            #                 
-            #                 # Cap extremely large issuances (likely one-time events like IPO, SPAC, etc.)
-            #                 # Flag if issuance would represent more than 25% of outstanding shares (~50M shares)
-            #                 if shares_issued > 50e6:  # More than 50 million shares
-            #                     print(f"  Large share issuance detected in {date}: ${value/1e6:.0f}M → {shares_issued/1e6:.1f}M shares (capped at 25M)")
-            #                     shares_issued = min(shares_issued, 25e6)  # Cap at 25 million shares
-            #                 
-            #                 share_bar_data[x_pos]['issuance'] += shares_issued / 1e6  # Convert to millions
-            #             else:
-            #                 # Fallback: treat as millions of dollars if no stock price available
-            #                 share_bar_data[x_pos]['issuance'] += value / 1e6
-            # 
-            # # Share repurchase (negative, red bars) - Convert from dollars to shares
-            # for key, data in repurchase_data.items():
-            #     for date, value in zip(data['dates'], data['values']):
-            #         if date in shares_date_to_x:
-            #             x_pos = shares_date_to_x[date]
-            #             if x_pos not in share_bar_data:
-            #                 share_bar_data[x_pos] = {'issuance': 0, 'repurchase': 0}
-            #             
-            #             # Convert from dollars to approximate shares using stock price
-            #             if date in stock_price_data and stock_price_data[date] > 0:
-            #                 shares_repurchased = abs(value) / stock_price_data[date]  # dollars / price per share = shares
-            #                 
-            #                 # Cap extremely large repurchases (likely one-time events)
-            #                 if shares_repurchased > 100e6:  # More than 100 million shares
-            #                     print(f"  Large share repurchase detected in {date}: ${abs(value)/1e6:.0f}M → {shares_repurchased/1e6:.1f}M shares (capped at 50M)")
-            #                     shares_repurchased = min(shares_repurchased, 50e6)  # Cap at 50 million shares
-            #                 
-            #                 share_bar_data[x_pos]['repurchase'] += -shares_repurchased / 1e6  # Convert to millions, keep negative
-            #             else:
-            #                 # Fallback: treat as millions of dollars if no stock price available
-            #                 share_bar_data[x_pos]['repurchase'] += value / 1e6
-            # 
-            # # Plot share bars
-            # if share_bar_data:
-            #     x_positions = list(share_bar_data.keys())
-            #     issuance_vals = [share_bar_data[x]['issuance'] for x in x_positions]
-            #     repurchase_vals = [share_bar_data[x]['repurchase'] for x in x_positions]
-            #     
-            #     # Determine labels based on whether we have stock price data
-            #     if stock_price_data:
-            #         issuance_label = 'Share Issuance (Est. Shares)'
-            #         repurchase_label = 'Share Repurchase (Est. Shares)'
-            #     else:
-            #         issuance_label = 'Share Issuance ($M)'
-            #         repurchase_label = 'Share Repurchase ($M)'
-            #     
-            #     if any(v != 0 for v in issuance_vals):
-            #         ax1.bar(x_positions, issuance_vals, bar_width, label=issuance_label, color='green', alpha=0.7)
-            #     if any(v != 0 for v in repurchase_vals):
-            #         ax1.bar(x_positions, repurchase_vals, bar_width, label=repurchase_label, color='red', alpha=0.7)
-            
-            # Configure shares chart
-            ax1.set_title('Historical Shares Outstanding (Millions)', fontsize=18, fontweight='bold', pad=30)
-            ax1.set_xlabel('Time Period', fontsize=16, fontweight='bold')
-            ax1.set_ylabel('Shares (Millions)', fontsize=16, fontweight='bold')
-            
-            # Fix x-axis for shares
+            color_palette = plt.get_cmap('tab10')
+            # Ensure shares_rows is a DataFrame before iterating
+            # Removed duplicate local import; use global import
+            if isinstance(shares_rows, list):
+                if len(shares_rows) > 0 and isinstance(shares_rows[0], dict):
+                    shares_rows = pd.DataFrame(shares_rows)
+                else:
+                    shares_rows = pd.DataFrame()
+            for i, (idx, row) in enumerate(shares_rows.iterrows()):
+                label = str(row.iloc[0])
+                period_to_value = {str(col): val for col, val in zip(shares_rows.columns[1:], row.iloc[1:])}
+                values_aligned = [period_to_value.get(str(period), float('nan')) for period in shares_timeline_recent]
+                x_positions = list(range(len(shares_timeline_recent)))
+                if any([v is not None and not (isinstance(v, float) and (v != v)) for v in values_aligned]):
+                    ax.plot(
+                        x_positions,
+                        values_aligned,
+                        marker='o',
+                        label=label,
+                        color=color_palette(i % 10),
+                        linewidth=2
+                    )
 
-            # Only show the most recent 3 years (12 quarters) on the x-axis
-            if len(shares_timeline) > 12:
-                shares_timeline_recent = shares_timeline[-12:]
-            else:
-                shares_timeline_recent = shares_timeline
+            ax.set_xlim(-0.5, len(shares_timeline_recent) - 0.5)
+            ax.set_xticks(range(len(shares_timeline_recent)))
+            ax.set_xticklabels(shares_timeline_recent, rotation=45, ha='right')
+            ax.set_xlabel("Time Period", fontsize=13, fontweight='bold')
+            ax.set_ylabel("Shares (Millions)", fontsize=13, fontweight='bold')
+            ax.grid(True, alpha=0.3, linestyle='--', linewidth=0.7)
+            ax.set_facecolor('#f7f7f7')
 
-            max_periods = len(shares_timeline_recent)
-            ax1.set_xlim(-0.5, max_periods - 0.5)
+            # Deduplicate legend entries
+            handles, labels = ax.get_legend_handles_labels()
+            unique = dict()
+            for h, l in zip(handles, labels):
+                if l not in unique:
+                    unique[l] = h
+            ax.legend(unique.values(), unique.keys(), bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=11, frameon=True, title='Share Metrics')
 
-            # Set x-ticks and labels for all recent quarters
-            tick_positions = list(range(max_periods))
-            tick_labels = [shares_timeline_recent[i] for i in tick_positions]
-            ax1.set_xticks(tick_positions)
-            ax1.set_xticklabels(tick_labels, rotation=45, ha='right')
-            
-            ax1.legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=12, frameon=True, 
-                     fancybox=True, shadow=True)
-            ax1.grid(True, alpha=0.3, linestyle='-', linewidth=0.5)
-            ax1.tick_params(axis='both', which='major', labelsize=12)
-            ax1.set_facecolor('#fafafa')
-            
-            # Save shares chart
-            plt.tight_layout()
+            plt.tight_layout(rect=[0, 0, 1, 0.93])
             shares_chart_path = os.path.join(output_dir, f'{ticker}_shares_analysis.png')
             plt.savefig(shares_chart_path, dpi=300, bbox_inches='tight')
-            plt.close(fig1)
+            plt.close(fig)
             print(f"Shares chart saved to: {shares_chart_path}")
         
         # CHART 2: DEBT ANALYSIS
-        if debt_issuance_data or debt_repayment_data or debt_metrics_data:
+
+        # CHART 2: DEBT ANALYSIS (always use the exported CSV for plotting if it exists)
+        data_dir = os.path.abspath(os.path.join(output_dir, '..', 'data'))
+        os.makedirs(data_dir, exist_ok=True)
+        debt_csv_path = os.path.join(data_dir, f'{ticker}_debt_timeseries.csv')
+        debt_df = None
+        if os.path.exists(debt_csv_path):
+            try:
+                debt_df = pd.read_csv(debt_csv_path)
+                print(f"[INFO] Loaded debt time series from CSV: {debt_csv_path}")
+            except Exception as e:
+                print(f"[ERROR] Failed to load debt CSV: {e}")
+
+        if debt_df is not None and not debt_df.empty:
+            # Strip whitespace from Date values
+            debt_df['Date'] = debt_df['Date'].astype(str).str.strip()
+            # Pivot the DataFrame to have dates as x-axis and metrics as lines
+            pivot_df = debt_df.pivot(index='Date', columns='Metric', values='Value')
+            # Debug: print index and columns
+            print('[DEBUG] Debt pivot_df index:', list(pivot_df.index))
+            print('[DEBUG] Debt pivot_df columns:', list(pivot_df.columns))
+            print('[DEBUG] Debt pivot_df head:\n', pivot_df.head())
+
+            # Check for all-NaN or all-zero columns and print min/max
+            for col in pivot_df.columns:
+                all_nan = pivot_df[col].isna().all()
+                all_zero = (pivot_df[col].fillna(0) == 0).all()
+                min_val = pivot_df[col].min()
+                max_val = pivot_df[col].max()
+                print(f"[DEBUG] Column '{col}': all_nan={all_nan}, all_zero={all_zero}, min={min_val}, max={max_val}")
+
+            # Sort index (Date) in true chronological order: Q1-Q4 for each year ascending
+            def quarter_sort_key(q):
+                try:
+                    qtr, yr = q.split()
+                    return (int(yr), int(qtr[1]))
+                except Exception:
+                    return (9999, 9)
+            sorted_dates = sorted(pivot_df.index, key=quarter_sort_key)
+            pivot_df = pivot_df.loc[sorted_dates]
+
             fig2, ax2 = plt.subplots(1, 1, figsize=(16, 10))
             fig2.suptitle(f'{ticker.upper()} - Debt Activity Analysis', fontsize=24, fontweight='bold', y=0.98)
-            
-            # Add subtitle explaining data availability
-            fig2.text(0.5, 0.94, 'Note: Lines may start/end at different times based on data availability in financial reports', 
-                     ha='center', fontsize=12, style='italic', alpha=0.7)
-            
-            # Add more space at the top
+            # Add explanatory text about field relationships
+            explanation = (
+                'Note: All items from the CSV are shown as lines. Lines may start/end at different times based on data availability.\n'
+                'Relationships:\n'
+                '  - Total liabilities = Total current liabilities + Total non-current liabilities\n'
+                '  - Total current liabilities = sum of current liability components (e.g., Other current liabilities)\n'
+                '  - Total non-current liabilities = sum of non-current liability components (e.g., Long Term Tax Liability (Deferred), Non-current Liabilities (Other), Pension and Post-Retirement Liabilities)'
+            )
+            fig2.text(0.5, 0.94, explanation, ha='center', fontsize=11, style='italic', alpha=0.7, wrap=True)
             plt.subplots_adjust(top=0.90)
-            
-            # Find unique dates for debt data including debt metrics
-            debt_dates = set()
-            for data_dict in [debt_issuance_data, debt_repayment_data, debt_metrics_data]:
-                for data in data_dict.values():
-                    debt_dates.update(data['dates'])
-            
-            debt_timeline = sorted(list(debt_dates), key=date_sort_key)
-            debt_date_to_x = {date: i for i, date in enumerate(debt_timeline)}
-            # Always define debt_timeline_recent for downstream code
-            if len(debt_timeline) > 12:
-                debt_timeline_recent = debt_timeline[-12:]
+            color_palettes = [plt.get_cmap('tab10'), plt.get_cmap('Set2'), plt.get_cmap('Dark2'), plt.get_cmap('tab20')]
+            def get_distinct_color(i):
+                palette = color_palettes[i // 10 % len(color_palettes)]
+                return palette(i % palette.N)
+            lines_plotted = 0
+            x_positions = list(range(len(pivot_df.index)))
+            date_labels = list(pivot_df.index)
+            # Plot all columns from the CSV as separate lines
+            for i, col in enumerate(pivot_df.columns):
+                y_values = (pivot_df[col]/1e6).values  # Plot in millions
+                if np.any(~np.isnan(y_values)) and not np.all(np.nan_to_num(y_values) == 0):
+                    # print(f"[PLOT DEBUG] Plotting column: {col}")
+                    # print(f"[PLOT DEBUG] x_positions: {x_positions}")
+                    # print(f"[PLOT DEBUG] y_values: {y_values}")
+                    ax2.plot(
+                        x_positions,
+                        y_values,
+                        marker='o',
+                        label=col,
+                        color=get_distinct_color(i),
+                        linewidth=2,
+                        markersize=6,
+                        alpha=0.85
+                    )
+                    lines_plotted += 1
+            if lines_plotted == 0:
+                ax2.text(0.5, 0.5, 'No data available for selected debt metrics',
+                         transform=ax2.transAxes, fontsize=18, color='gray', ha='center', va='center')
+                ax2.set_ylim(0, 1)
             else:
-                debt_timeline_recent = debt_timeline
-            
-            # Plot debt level lines first (as background)
-            debt_colors = plt.cm.Set2(np.linspace(0, 1, min(len(debt_metrics_data), 8)))
-            
-            for i, (key, data) in enumerate(debt_metrics_data.items()):
-                values = data['values']
-                dates = data['dates']
-
-                # Convert values to millions and sort by date chronologically
-                date_value_pairs = list(zip(dates, [v/1e6 for v in values]))
-                date_value_pairs.sort(key=lambda x: date_sort_key(x[0]))
-
-                # Always align to the last 12 quarters (even if missing data)
-                y_values = []
-                for date in debt_timeline_recent:
-                    found = False
-                    for d, v in date_value_pairs:
-                        if d == date:
-                            y_values.append(v)
-                            found = True
-                            break
-                    if not found:
-                        y_values.append(0)
-                x_positions = list(range(len(debt_timeline_recent)))
-
-                if any(y_values):
-                    label = data['metric'][:40] if len(data['metric']) <= 40 else data['metric'][:37] + '...'
-                    line_styles = ['-', '--', '-.', ':', '-', '--', '-.', ':', '-']
-                    line_style = line_styles[i % len(line_styles)]
-
-                    ax2.plot(x_positions, y_values, marker='o', label=label, color=debt_colors[i % len(debt_colors)],
-                           linewidth=3, markersize=6, linestyle=line_style, alpha=0.8)
-            
-            # Plot debt bars
-            bar_width = 0.6
-            debt_bar_data = {}
-            
-            # Debt issuance (positive, blue bars)
-            for key, data in debt_issuance_data.items():
-                for date, value in zip(data['dates'], data['values']):
-                    if date in debt_date_to_x:
-                        x_pos = debt_date_to_x[date]
-                        if x_pos not in debt_bar_data:
-                            debt_bar_data[x_pos] = {'issuance': 0, 'repayment': 0}
-                        debt_bar_data[x_pos]['issuance'] += value / 1e6
-            
-            # Debt repayment (negative, orange bars)
-            for key, data in debt_repayment_data.items():
-                for date, value in zip(data['dates'], data['values']):
-                    if date in debt_date_to_x:
-                        x_pos = debt_date_to_x[date]
-                        if x_pos not in debt_bar_data:
-                            debt_bar_data[x_pos] = {'issuance': 0, 'repayment': 0}
-                        debt_bar_data[x_pos]['repayment'] += value / 1e6
-            
-            # Plot debt bars
-            if debt_bar_data:
-                x_positions = list(debt_bar_data.keys())
-                debt_issuance_vals = [debt_bar_data[x]['issuance'] for x in x_positions]
-                debt_repayment_vals = [debt_bar_data[x]['repayment'] for x in x_positions]
-                
-                if any(v != 0 for v in debt_issuance_vals):
-                    ax2.bar(x_positions, debt_issuance_vals, bar_width, label='Debt Issuance', color='blue', alpha=0.7)
-                if any(v != 0 for v in debt_repayment_vals):
-                    ax2.bar(x_positions, debt_repayment_vals, bar_width, label='Debt Repayment', color='orange', alpha=0.7)
-            
-            # Configure debt chart
-            ax2.set_title('Historical Debt Activity (Millions)', fontsize=18, fontweight='bold', pad=30)
+                ax2.set_ylim(bottom=0)
+            # Save after plotting all lines
+            # step1_path = os.path.join(output_dir, f'{ticker}_debt_analysis_step1.png')
+            # plt.savefig(step1_path, dpi=300, bbox_inches='tight')
+            # print(f"[STEP1] Debt chart saved to: {step1_path}")
+            ax2.set_xticks(x_positions)
+            ax2.set_xticklabels(date_labels, rotation=45, ha='right')
             ax2.set_xlabel('Time Period', fontsize=16, fontweight='bold')
             ax2.set_ylabel('Amount (Millions)', fontsize=16, fontweight='bold')
-            
-            # Fix x-axis for debt
-            # Only show the most recent 3 years (12 quarters) on the x-axis
-            if len(debt_timeline) > 12:
-                debt_timeline_recent = debt_timeline[-12:]
-            else:
-                debt_timeline_recent = debt_timeline
-
-            max_periods = len(debt_timeline_recent)
-            ax2.set_xlim(-0.5, max_periods - 0.5)
-
-            # Set x-ticks and labels for all recent quarters
-            tick_positions = list(range(max_periods))
-            tick_labels = [debt_timeline_recent[i] for i in tick_positions]
-            ax2.set_xticks(tick_positions)
-            ax2.set_xticklabels(tick_labels, rotation=45, ha='right')
-            
-            ax2.legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=12, frameon=True, 
-                     fancybox=True, shadow=True)
-            ax2.grid(True, alpha=0.3, linestyle='-', linewidth=0.5)
-            ax2.tick_params(axis='both', which='major', labelsize=12)
-            ax2.set_facecolor('#fafafa')
-            
-            # Save debt chart
-            plt.tight_layout()
+            ax2.grid(True, alpha=0.7, linestyle='--', linewidth=1.2)
+            ax2.set_facecolor('#f7f7f7')
+            # Save after formatting
+            # step2_path = os.path.join(output_dir, f'{ticker}_debt_analysis_step2.png')
+            # plt.savefig(step2_path, dpi=300, bbox_inches='tight')
+            # print(f"[STEP2] Debt chart saved to: {step2_path}")
+            handles, labels = ax2.get_legend_handles_labels()
+            unique = dict()
+            for h, l in zip(handles, labels):
+                if l not in unique:
+                    unique[l] = h
+            if lines_plotted > 0:
+                ax2.legend(unique.values(), unique.keys(), bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=12, frameon=True, title='Debt Metrics & Activity')
+            plt.tight_layout(rect=[0, 0, 1, 0.93])
+            # Save after legend
+            # step3_path = os.path.join(output_dir, f'{ticker}_debt_analysis_step3.png')
+            # plt.savefig(step3_path, dpi=300, bbox_inches='tight')
+            # print(f"[STEP3] Debt chart saved to: {step3_path}")
             debt_chart_path = os.path.join(output_dir, f'{ticker}_debt_analysis.png')
             plt.savefig(debt_chart_path, dpi=300, bbox_inches='tight')
             plt.close(fig2)
             print(f"Debt chart saved to: {debt_chart_path}")
+
         
         # Print detailed summary to console
         print(f"\n=== {ticker.upper()} SHARES OUTSTANDING SUMMARY ===")
@@ -739,8 +996,8 @@ def load_data(ticker=None):
     print("[DEBUG] >>>>> ENTERED load_data in charts.py <<<<<")
     """Load both annual and quarterly CSV data for a specific ticker."""
     try:
-        import glob
-        import os
+    # import glob
+    # import os
         
         # Use provided ticker or detect it
         if not ticker:
@@ -1096,6 +1353,7 @@ def create_owner_earnings_comparison(annual_df, quarterly_df, ticker):
             ax1.legend([f'Owner Earnings ({label})', 'Break-even'], loc='upper left')
         # Quarterly chart (limit to most recent 12 quarters, sorted by date)
         if col in quarterly_df.columns:
+            # Always sort by date and select the most recent 12 quarters
             quarterly_sorted = quarterly_df.sort_values('date')
             quarterly_recent = quarterly_sorted.tail(12).copy()
             quarterly_recent.plot(x='date', y=col, kind='line', 
@@ -1119,18 +1377,31 @@ def create_components_breakdown(annual_df, quarterly_df, ticker, exclude_working
         ticker: company ticker symbol
         exclude_working_capital: bool, if True excludes working capital (for banks/insurance)
     """
+    mode_label = "Bank/Insurance" if exclude_working_capital else "Non-Bank"
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(15, 14))
+    # Use correct owner earnings column for each mode
+    annual_df = annual_df.copy()
+    quarterly_df = quarterly_df.copy()
+    if exclude_working_capital:
+        if 'owner_earnings_bank_millions' in annual_df.columns:
+            annual_df['owner_earnings_millions'] = annual_df['owner_earnings_bank_millions']
+        if 'owner_earnings_bank_millions' in quarterly_df.columns:
+            quarterly_df['owner_earnings_millions'] = quarterly_df['owner_earnings_bank_millions']
+    else:
+        if 'owner_earnings_nonbank_millions' in annual_df.columns:
+            annual_df['owner_earnings_millions'] = annual_df['owner_earnings_nonbank_millions']
+        if 'owner_earnings_nonbank_millions' in quarterly_df.columns:
+            quarterly_df['owner_earnings_millions'] = quarterly_df['owner_earnings_nonbank_millions']
     
     # Annual components waterfall
-    create_annual_waterfall_chart(ax1, annual_df, ticker, exclude_working_capital)
+    create_annual_waterfall_chart(ax1, annual_df, ticker, exclude_working_capital, mode_label)
     
     # Quarterly components (most recent 12 quarters for readability)
-    # Sort by date to ensure correct order, then get the last 12 quarters
+    # Always sort by date and select the most recent 12 quarters
     quarterly_sorted = quarterly_df.sort_values('date')
     quarterly_recent = quarterly_sorted.tail(12).copy()
-    
-    # Create waterfall chart for quarterly data
-    create_waterfall_chart(ax2, quarterly_recent, ticker, exclude_working_capital)
+    # Create waterfall chart for quarterly data (pass only the most recent 12 quarters)
+    create_waterfall_chart(ax2, quarterly_recent, ticker, exclude_working_capital, mode_label)
     
     # Rotate x-axis labels for better readability
     ax2.tick_params(axis='x', rotation=45)
@@ -1139,7 +1410,7 @@ def create_components_breakdown(annual_df, quarterly_df, ticker, exclude_working
     return fig
     return fig
 
-def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
+def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_label=None):
     """Create a waterfall chart showing annual owner earnings components for all years.
     
     Args:
@@ -1171,12 +1442,24 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False)
     # Create grouped waterfall charts for each year
     for i, (_, year) in enumerate(recent_years.iterrows()):
         period = year['Period']
+        # Check for missing/NaN values in required columns
+        required_cols = ['net_income_millions', 'depreciation_millions', 'capex_millions', 'owner_earnings_millions']
+        if not exclude_working_capital:
+            required_cols.append('working_capital_change_millions')
+        missing = False
+        for col in required_cols:
+            if col not in year or pd.isna(year[col]):
+                print(f"[WATERFALL ERROR] Skipping period {period}: missing or NaN in column '{col}'")
+                missing = True
+                break
+        if missing:
+            continue
 
         # Component values
         net_income = year['net_income_millions']
         depreciation = year['depreciation_millions']
         capex = year['capex_millions']
-        wc_change = year['working_capital_change_millions']
+        wc_change = year['working_capital_change_millions'] if 'working_capital_change_millions' in year else 0
         owner_earnings = year['owner_earnings_millions']
 
         # Calculate cumulative positions for waterfall
@@ -1188,7 +1471,7 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False)
             cumulative.append(cumulative[-1] - wc_change)
 
         # Check that cumulative[-1] matches owner_earnings (allowing for small rounding error)
-        expected_oe = cumulative[-1]
+        expected_oe = cumulative[-1] if not exclude_working_capital else cumulative[-1]
         if not np.isclose(expected_oe, owner_earnings, atol=1e-2):
             print(f"[WATERFALL WARNING] Owner Earnings mismatch for {period}: calculated {expected_oe}, reported {owner_earnings}")
 
@@ -1196,6 +1479,7 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False)
         x_base = i
 
         # Net Income (starts from 0)
+        # Only plot working capital bar if not exclude_working_capital
         ax.bar(x_base - 2*bar_width, net_income, bar_width,
             bottom=0, color=colors['Net Income'], alpha=0.8,
             edgecolor='black', linewidth=0.3,
@@ -1245,7 +1529,9 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False)
     # Formatting
     ax.set_xticks(year_positions)
     ax.set_xticklabels([str(int(y['Period'])) for _, y in recent_years.iterrows()])
-    ax.set_title(f'{ticker} Annual Owner Earnings Waterfall - All Years', fontweight='bold', fontsize=16)
+    if mode_label is None:
+        mode_label = "Bank/Insurance" if exclude_working_capital else "Non-Bank"
+    ax.set_title(f'{ticker} Annual Owner Earnings Waterfall - All Years ({mode_label})', fontweight='bold', fontsize=16)
     ax.set_ylabel('Amount ($ Millions)')
     
     # Create custom legend to show both positive and negative WC changes and Owner Earnings
@@ -1272,7 +1558,7 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False)
     ax.grid(True, alpha=0.3, axis='y')
     ax.axhline(y=0, color='black', linestyle='-', alpha=0.8)
 
-def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
+def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_label=None):
     """Create a waterfall chart showing owner earnings components for all quarters.
     
     Args:
@@ -1282,8 +1568,8 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
         exclude_working_capital: bool, if True excludes working capital (for banks/insurance)
     """
     
-    # Use all quarters instead of limiting to recent ones
-    recent_quarters = df.copy()
+    # Always sort by date and select the most recent 12 quarters for quarterly charts
+    recent_quarters = df.sort_values('date').tail(12).copy()
     
     # Set up the chart dimensions - adjust bar width based on number of quarters
     n_quarters = len(recent_quarters)
@@ -1306,12 +1592,24 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
     # Create grouped waterfall charts for each quarter
     for i, (_, quarter) in enumerate(recent_quarters.iterrows()):
         period = quarter['Period']
+        # Check for missing/NaN values in required columns
+        required_cols = ['net_income_millions', 'depreciation_millions', 'capex_millions', 'owner_earnings_millions']
+        if not exclude_working_capital:
+            required_cols.append('working_capital_change_millions')
+        missing = False
+        for col in required_cols:
+            if col not in quarter or pd.isna(quarter[col]):
+                print(f"[WATERFALL ERROR] Skipping period {period}: missing or NaN in column '{col}'")
+                missing = True
+                break
+        if missing:
+            continue
 
         # Component values
         net_income = quarter['net_income_millions']
         depreciation = quarter['depreciation_millions']
         capex = quarter['capex_millions']
-        wc_change = quarter['working_capital_change_millions']
+        wc_change = quarter['working_capital_change_millions'] if 'working_capital_change_millions' in quarter else 0
         owner_earnings = quarter['owner_earnings_millions']
 
         # Calculate cumulative positions for waterfall
@@ -1319,7 +1617,8 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
         cumulative.append(net_income)
         cumulative.append(cumulative[-1] + depreciation)
         cumulative.append(cumulative[-1] + capex)  # Add CapEx as-is (should be negative)
-        cumulative.append(cumulative[-1] - wc_change)  # Subtract WC change
+        if not exclude_working_capital:
+            cumulative.append(cumulative[-1] - wc_change)  # Subtract WC change
 
         # Check that cumulative[-1] matches owner_earnings (allowing for small rounding error)
         expected_oe = cumulative[-1]
@@ -1350,13 +1649,14 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
             edgecolor='black', linewidth=0.3,
             label='- CapEx' if i == 0 else "")
 
-        # Working Capital Changes (use as-is, should be positive in data)
-        wc_bar_value = -wc_change  # Subtract positive value
-        wc_color = colors['WC Changes'] if wc_bar_value < 0 else '#90EE90'
-        ax.bar(x_base + bar_width, wc_bar_value, bar_width,
-            bottom=cumulative[3], color=wc_color, alpha=0.8,
-            edgecolor='black', linewidth=0.3,
-            label='WC Changes' if i == 0 else "")
+        # Only plot working capital bar if not exclude_working_capital
+        if not exclude_working_capital:
+            wc_bar_value = -wc_change  # Subtract positive value
+            wc_color = colors['WC Changes'] if wc_bar_value < 0 else '#90EE90'
+            ax.bar(x_base + bar_width, wc_bar_value, bar_width,
+                bottom=cumulative[3], color=wc_color, alpha=0.8,
+                edgecolor='black', linewidth=0.3,
+                label='WC Changes' if i == 0 else "")
 
 
         # Owner Earnings (plot as a total bar from zero)
@@ -1372,7 +1672,7 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
 
         # Add connecting line to show the flow to final result
         if owner_earnings >= 0:
-            last_cumulative_index = 4
+            last_cumulative_index = 4 if not exclude_working_capital else 3
             ax.plot([x_base + bar_width + bar_width/2, x_base + 2*bar_width - bar_width/2],
                 [cumulative[last_cumulative_index], owner_earnings/2], 'k--', alpha=0.3, linewidth=1)
     
@@ -1382,7 +1682,9 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False):
     # Always show all quarter labels, centered
     ax.set_xticklabels(quarter_labels, rotation=45, ha='center')
     
-    ax.set_title(f'{ticker} Owner Earnings Waterfall - All Quarters', fontweight='bold', fontsize=14)
+    if mode_label is None:
+        mode_label = "Bank/Insurance" if exclude_working_capital else "Non-Bank"
+    ax.set_title(f'{ticker} Owner Earnings Waterfall - All Quarters ({mode_label})', fontweight='bold', fontsize=14)
     ax.set_ylabel('Amount ($ Millions)')
     
     # Create custom legend to show all components including negative owner earnings
@@ -1473,10 +1775,15 @@ def main(ticker=None):
         figures.append(fig)
         filenames.append(f"{ticker.lower().replace('.', '')}_owner_earnings_comparison_{label}")
     
-    # 2. Components breakdown (exclude working capital for banks/insurance)
-    fig2 = create_components_breakdown(annual_df, quarterly_df, ticker, exclude_working_capital=is_financial)
-    figures.append(fig2)
-    filenames.append(f"{ticker.lower().replace('.', '')}_earnings_components_breakdown")
+
+    # 2. Components breakdown (produce both bank/insurance and non-bank versions)
+    fig2_bank = create_components_breakdown(annual_df, quarterly_df, ticker, exclude_working_capital=True)
+    figures.append(fig2_bank)
+    filenames.append(f"{ticker.lower().replace('.', '')}_earnings_components_breakdown_bank")
+
+    fig2_nonbank = create_components_breakdown(annual_df, quarterly_df, ticker, exclude_working_capital=False)
+    figures.append(fig2_nonbank)
+    filenames.append(f"{ticker.lower().replace('.', '')}_earnings_components_breakdown_nonbank")
     
     # 3. Volatility analysis
     # fig3 = create_volatility_analysis(quarterly_df, ticker)
