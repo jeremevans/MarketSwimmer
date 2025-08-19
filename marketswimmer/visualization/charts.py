@@ -517,7 +517,6 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
         # CHART 1: SHARES ANALYSIS (lines only, always include 'stock' lines)
         if shares_df is not None and not shares_df.empty:
             print("[DEBUG] Entering shares chart plotting block.")
-            # Debug: print duplicate (Date, Metric) pairs before deduplication
             dupes = shares_df.duplicated(subset=['Date', 'Metric'], keep=False)
             if dupes.any():
                 print("[DEBUG] Duplicate (Date, Metric) pairs in shares_df before pivot:")
@@ -537,57 +536,88 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
                     return (9999, 9)
             sorted_dates = sorted(shares_pivot.index, key=quarter_sort_key)
             shares_pivot = shares_pivot.loc[sorted_dates]
-            fig1, ax1 = plt.subplots(1, 1, figsize=(16, 10))
-            fig1.suptitle(f'{ticker.upper()} - Shares Outstanding & Equity Metrics', fontsize=24, fontweight='bold', y=0.98)
-            plt.subplots_adjust(top=0.90, right=0.78)
 
-            # --- Color palette helper (module level) ---
             COLOR_PALETTES = [plt.get_cmap('tab10'), plt.get_cmap('Set2'), plt.get_cmap('Dark2'), plt.get_cmap('tab20')]
             def get_distinct_color(i):
                 palette = COLOR_PALETTES[i // 10 % len(COLOR_PALETTES)]
                 return palette(i % palette.N)
 
-            lines_plotted = 0
-            y_min, y_max = None, None
-            for i, col in enumerate(shares_pivot.columns):
-                col_str = str(col).lower()
-                # Exclude any metric/column containing 'debt/equity' or 'shareholders equity and liabilities (total)'
-                if ('debt' in col_str and 'equity' in col_str) or 'shareholders equity and liabilities (total)' in col_str:
-                    continue
-                # Annotate legend: add '($)' for dollar values, '(shares)' for share counts
-                if any(x in col_str for x in ['value', 'equity', 'retained earnings', 'treasury', 'book', 'capital', 'cash', 'asset', 'liabilit', 'price', 'market']):
-                    legend_label = f"{col} ($)"
+            # Define $-type and share-type columns, but exclude 'average common equity' from $-type
+            dollar_keywords = ['value', 'equity', 'retained earnings', 'treasury', 'book', 'capital', 'cash', 'asset', 'liabilit', 'price', 'market']
+            dollar_cols = [col for col in shares_pivot.columns if any(x in str(col).lower() for x in dollar_keywords) and 'average common equity' not in str(col).lower()]
+            share_cols = [col for col in shares_pivot.columns if col not in dollar_cols]
+
+            # Chart 1: $-type metrics
+            if dollar_cols:
+                fig_d, ax_d = plt.subplots(1, 1, figsize=(16, 10))
+                fig_d.suptitle(f'{ticker.upper()} - Equity & $ Metrics', fontsize=24, fontweight='bold', y=0.98)
+                plt.subplots_adjust(top=0.90, right=0.78)
+                lines_plotted = 0
+                y_min, y_max = None, None
+                for i, col in enumerate(dollar_cols):
+                    if shares_pivot[col].notna().any() and (shares_pivot[col] != 0).any():
+                        color = get_distinct_color(i)
+                        ax_d.plot(shares_pivot.index, shares_pivot[col]/1e6, marker='o', label=f"{col} ($)", color=color, linewidth=2)
+                        lines_plotted += 1
+                        col_min = (shares_pivot[col]/1e6).min()
+                        col_max = (shares_pivot[col]/1e6).max()
+                        y_min = col_min if y_min is None else min(y_min, col_min)
+                        y_max = col_max if y_max is None else max(y_max, col_max)
+                if lines_plotted == 0:
+                    ax_d.text(0.5, 0.5, 'No data available for $ metrics', transform=ax_d.transAxes, fontsize=18, color='gray', ha='center', va='center')
+                    ax_d.set_ylim(0, 1)
                 else:
-                    legend_label = f"{col} (shares)"
-                if shares_pivot[col].notna().any() and (shares_pivot[col] != 0).any():
-                    color = get_distinct_color(i)
-                    ax1.plot(shares_pivot.index, shares_pivot[col]/1e6, marker='o', label=legend_label, color=color, linewidth=2)
-                    lines_plotted += 1
-                    col_min = (shares_pivot[col]/1e6).min()
-                    col_max = (shares_pivot[col]/1e6).max()
-                    y_min = col_min if y_min is None else min(y_min, col_min)
-                    y_max = col_max if y_max is None else max(y_max, col_max)
-            if lines_plotted == 0:
-                ax1.text(0.5, 0.5, 'No data available for selected share metrics',
-                         transform=ax1.transAxes, fontsize=18, color='gray', ha='center', va='center')
-                ax1.set_ylim(0, 1)
-            else:
-                # Set y-axis to fit the data, including negative values
-                ax1.set_ylim(y_min * 1.1 if y_min < 0 else 0, y_max * 1.1 if y_max > 0 else 1)
-            ax1.set_xticks(range(len(shares_pivot.index)))
-            ax1.set_xticklabels(shares_pivot.index, rotation=45, ha='right')
-            ax1.set_xlabel('Time Period', fontsize=16, fontweight='bold')
-            ax1.set_ylabel('Shares (Millions)', fontsize=16, fontweight='bold')
-            ax1.grid(True, alpha=0.5, linestyle='--', linewidth=0.7)
-            ax1.set_facecolor('#f7f7f7')
-            handles1, labels1 = ax1.get_legend_handles_labels()
-            if lines_plotted > 0:
-                ax1.legend(handles1, labels1, bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=11, frameon=True, title='Share Metrics')
-            plt.tight_layout(rect=[0, 0, 1, 0.93])
-            shares_chart_path = os.path.join(output_dir, f'{ticker}_shares_analysis.png')
-            plt.savefig(shares_chart_path, dpi=300, bbox_inches='tight')
-            plt.close(fig1)
-            print(f"Shares chart saved to: {shares_chart_path}")
+                    ax_d.set_ylim(y_min * 1.1 if y_min < 0 else 0, y_max * 1.1 if y_max > 0 else 1)
+                ax_d.set_xticks(range(len(shares_pivot.index)))
+                ax_d.set_xticklabels(shares_pivot.index, rotation=45, ha='right')
+                ax_d.set_xlabel('Time Period', fontsize=16, fontweight='bold')
+                ax_d.set_ylabel('Millions ($)', fontsize=16, fontweight='bold')
+                ax_d.grid(True, alpha=0.5, linestyle='--', linewidth=0.7)
+                ax_d.set_facecolor('#f7f7f7')
+                handles_d, labels_d = ax_d.get_legend_handles_labels()
+                if lines_plotted > 0:
+                    ax_d.legend(handles_d, labels_d, bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=11, frameon=True, title='$ Metrics')
+                plt.tight_layout(rect=[0, 0, 1, 0.93])
+                dollar_chart_path = os.path.join(output_dir, f'{ticker}_shares_dollar_metrics.png')
+                plt.savefig(dollar_chart_path, dpi=300, bbox_inches='tight')
+                plt.close(fig_d)
+                print(f"$ metrics chart saved to: {dollar_chart_path}")
+
+            # Chart 2: share-type metrics
+            if share_cols:
+                fig_s, ax_s = plt.subplots(1, 1, figsize=(16, 10))
+                fig_s.suptitle(f'{ticker.upper()} - Shares Outstanding & Share Metrics', fontsize=24, fontweight='bold', y=0.98)
+                plt.subplots_adjust(top=0.90, right=0.78)
+                lines_plotted = 0
+                y_min, y_max = None, None
+                for i, col in enumerate(share_cols):
+                    if shares_pivot[col].notna().any() and (shares_pivot[col] != 0).any():
+                        color = get_distinct_color(i)
+                        ax_s.plot(shares_pivot.index, shares_pivot[col]/1e6, marker='o', label=f"{col} (shares)", color=color, linewidth=2)
+                        lines_plotted += 1
+                        col_min = (shares_pivot[col]/1e6).min()
+                        col_max = (shares_pivot[col]/1e6).max()
+                        y_min = col_min if y_min is None else min(y_min, col_min)
+                        y_max = col_max if y_max is None else max(y_max, col_max)
+                if lines_plotted == 0:
+                    ax_s.text(0.5, 0.5, 'No data available for share metrics', transform=ax_s.transAxes, fontsize=18, color='gray', ha='center', va='center')
+                    ax_s.set_ylim(0, 1)
+                else:
+                    ax_s.set_ylim(y_min * 1.1 if y_min < 0 else 0, y_max * 1.1 if y_max > 0 else 1)
+                ax_s.set_xticks(range(len(shares_pivot.index)))
+                ax_s.set_xticklabels(shares_pivot.index, rotation=45, ha='right')
+                ax_s.set_xlabel('Time Period', fontsize=16, fontweight='bold')
+                ax_s.set_ylabel('Shares (Millions)', fontsize=16, fontweight='bold')
+                ax_s.grid(True, alpha=0.5, linestyle='--', linewidth=0.7)
+                ax_s.set_facecolor('#f7f7f7')
+                handles_s, labels_s = ax_s.get_legend_handles_labels()
+                if lines_plotted > 0:
+                    ax_s.legend(handles_s, labels_s, bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=11, frameon=True, title='Share Metrics')
+                plt.tight_layout(rect=[0, 0, 1, 0.93])
+                shares_chart_path = os.path.join(output_dir, f'{ticker}_shares_share_metrics.png')
+                plt.savefig(shares_chart_path, dpi=300, bbox_inches='tight')
+                plt.close(fig_s)
+                print(f"Share metrics chart saved to: {shares_chart_path}")
         else:
             print("[DEBUG] shares_df is empty or None, skipping shares chart plot.")
 

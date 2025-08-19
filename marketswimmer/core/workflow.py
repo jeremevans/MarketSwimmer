@@ -119,12 +119,12 @@ class AnalysisWorkflow:
                 annual_calculator.load_financial_data(str(data_file))
                 
                 progress.update(task, description="Calculating annual owner earnings...")
-                annual_results = annual_calculator.calculate_annual_owner_earnings()
+                annual_results = annual_calculator.calculate_owner_earnings_by_period('Annual')
                 
                 # Calculate quarterly data with fresh calculator
                 progress.update(task, description="Calculating quarterly owner earnings...")
                 quarterly_calculator.load_financial_data(str(data_file))
-                quarterly_results = quarterly_calculator.calculate_quarterly_owner_earnings()
+                quarterly_results = quarterly_calculator.calculate_owner_earnings_by_period('Quarterly')
                 
                 # Save results
                 progress.update(task, description="Saving results...")
