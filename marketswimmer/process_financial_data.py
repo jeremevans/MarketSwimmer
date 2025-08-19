@@ -14,12 +14,18 @@ def process_xlsx_to_quarterly_data(xlsx_file, ticker, output_path=Path("data")):
     """
     Process XLSX financial export to extract quarterly data
     """
-    print(f">> Processing quarterly financial data for {ticker}...")
-    
     # Read all relevant quarterly sheets
     income_df = pd.read_excel(xlsx_file, sheet_name='Income Statement, Q')
     cashflow_df = pd.read_excel(xlsx_file, sheet_name='Cash Flow, Q')
     balance_df = pd.read_excel(xlsx_file, sheet_name='Balance Sheet, Q')
+
+    # Diagnostic: print all column headers from each quarterly sheet immediately
+    import sys
+    print("[DIAGNOSTIC] Income Statement, Q columns:", list(income_df.columns)); sys.stdout.flush()
+    print("[DIAGNOSTIC] Cash Flow, Q columns:", list(cashflow_df.columns)); sys.stdout.flush()
+    print("[DIAGNOSTIC] Balance Sheet, Q columns:", list(balance_df.columns)); sys.stdout.flush()
+
+    print(f">> Processing quarterly financial data for {ticker}...")
 
     # Extract all columns that look like quarters (e.g., "Jan '25", "Apr '25", etc.)
     # Robustly detect all valid quarter columns (e.g., Jan '25, Apr '25, Jul '24, Oct '24, etc.)
@@ -38,6 +44,11 @@ def process_xlsx_to_quarterly_data(xlsx_file, ticker, output_path=Path("data")):
             return False
         month = parts[0]
         return month in month_to_quarter
+
+    # Diagnostic: print all column headers from each quarterly sheet
+    print("[DIAGNOSTIC] Income Statement, Q columns:", list(income_df.columns))
+    print("[DIAGNOSTIC] Cash Flow, Q columns:", list(cashflow_df.columns))
+    print("[DIAGNOSTIC] Balance Sheet, Q columns:", list(balance_df.columns))
 
     quarter_cols = []
     seen_periods = set()
@@ -63,10 +74,16 @@ def process_xlsx_to_quarterly_data(xlsx_file, ticker, output_path=Path("data")):
         try:
             # Extract metrics from each sheet
             def get_metric(df, metric_names):
-                for name in metric_names:
-                    row = df[df.iloc[:, 0].astype(str).str.lower() == name.lower()]
-                    if not row.empty:
-                        val = row[col].values[0]
+            import sys
+            print(f"[DIAGNOSTIC] Entered process_xlsx_to_quarterly_data for {ticker}"); sys.stdout.flush()
+            try:
+                income_df = pd.read_excel(xlsx_file, sheet_name='Income Statement, Q')
+                cashflow_df = pd.read_excel(xlsx_file, sheet_name='Cash Flow, Q')
+                balance_df = pd.read_excel(xlsx_file, sheet_name='Balance Sheet, Q')
+            except Exception as e:
+                print(f"[DIAGNOSTIC] ERROR loading quarterly sheets: {e}"); sys.stdout.flush()
+                raise
+
                         if pd.notna(val):
                             return float(val)
                 return 0.0
@@ -127,6 +144,10 @@ def process_xlsx_to_quarterly_data(xlsx_file, ticker, output_path=Path("data")):
         'Working Capital Change': wc_changes,
         'Owner Earnings': owner_earnings
     })
+
+    # Diagnostic: print first few period labels to verify granularity
+    print(f"[DIAGNOSTIC] First 10 period labels: {periods[:10]}")
+    print(f"[DIAGNOSTIC] All period labels: {periods}")
 
     # Save to CSV
     quarterly_df = quarterly_df.sort_values('Period')

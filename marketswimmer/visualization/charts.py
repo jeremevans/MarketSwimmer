@@ -206,37 +206,46 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
             'Shareholders Equity and Liabilities (Total)',
             'Shares (Common)'
         ]
+        # Always ensure 'Retained Earnings' is included in $-metrics and CSV
+        retained_earnings_aliases = ['Retained Earnings', 'Retained earnings', 'retained earnings']
         for sheet_name in xl.sheet_names:
-            # Only process sheets ending with ', Q' (case-insensitive, allowing for spaces), skip those ending with ', T' or ', A'
+            # Process both quarterly and annual sheets for 'Retained Earnings', but only quarterly for other share metrics
             sheet_name_stripped = sheet_name.strip().lower().replace(' ', '')
+            is_quarterly = sheet_name_stripped.endswith(',q')
+            is_annual = sheet_name_stripped.endswith(',a')
             if sheet_name_stripped.endswith(',t'):
                 print(f"Skipping sheet '{sheet_name}' - is a T sheet")
                 continue
-            if sheet_name_stripped.endswith(',a'):
-                print(f"Skipping sheet '{sheet_name}' - is an A sheet")
-                continue
-            if not sheet_name_stripped.endswith(',q'):
-                print(f"Skipping sheet '{sheet_name}' - not a quarterly sheet")
+            if not is_quarterly and not is_annual:
+                print(f"Skipping sheet '{sheet_name}' - not a quarterly or annual sheet")
                 continue
             try:
                 df = pd.read_excel(latest_file, sheet_name=sheet_name)
-                print(f"Processing quarterly sheet: {sheet_name}")
+                print(f"Processing sheet: {sheet_name}")
 
-                # Look for share-related metrics and debt activities in quarterly data
-                share_keywords = ['share', 'outstanding', 'diluted', 'basic', 'common', 'weighted', 'stock', 'issuance', 'issued', 'repurchase', 'buyback', 'stock']
-                debt_keywords = ['debt', 'borrowing', 'loan', 'bond', 'credit', 'financing']
-                all_keywords = share_keywords + debt_keywords
-                exclude_keywords = ['equity', 'liabilit', 'asset', 'book', 'value', 'price', 'market', 'treasury', 'common stock (net)', 'common stock net', 'financing cash flow']
+                # For share metrics, only process quarterly sheets as before
+                if is_quarterly:
+                    share_keywords = ['share', 'outstanding', 'diluted', 'basic', 'common', 'weighted', 'stock', 'issuance', 'issued', 'repurchase', 'buyback', 'stock']
+                    debt_keywords = ['debt', 'borrowing', 'loan', 'bond', 'credit', 'financing']
+                    all_keywords = share_keywords + debt_keywords
+                    exclude_keywords = ['equity', 'liabilit', 'asset', 'book', 'value', 'price', 'market', 'treasury', 'common stock (net)', 'common stock net', 'financing cash flow']
 
-                # Always include lines with 'stock' in the title for shares analysis
-                stock_rows = df[df.iloc[:, 0].astype(str).str.contains('stock', case=False, na=False)]
-                if 'income' in sheet_name_stripped:
-                    relevant_rows = df[df.iloc[:, 0].astype(str).str.contains('shares', case=False, na=False)]
+                    # Always include lines with 'stock' in the title for shares analysis
+                    stock_rows = df[df.iloc[:, 0].astype(str).str.contains('stock', case=False, na=False)]
+                    if 'income' in sheet_name_stripped:
+                        relevant_rows = df[df.iloc[:, 0].astype(str).str.contains('shares', case=False, na=False)]
+                    else:
+                        relevant_rows = df[df.iloc[:, 0].astype(str).str.contains('|'.join(all_keywords), case=False, na=False)]
+                    # Union with stock_rows (avoid duplicates)
+                    if not stock_rows.empty:
+                        relevant_rows = pd.concat([relevant_rows, stock_rows]).drop_duplicates()
                 else:
-                    relevant_rows = df[df.iloc[:, 0].astype(str).str.contains('|'.join(all_keywords), case=False, na=False)]
-                # Union with stock_rows (avoid duplicates)
-                if not stock_rows.empty:
-                    relevant_rows = pd.concat([relevant_rows, stock_rows]).drop_duplicates()
+                    relevant_rows = pd.DataFrame()
+
+                # Always search for 'Retained Earnings' (case-insensitive, partial match) in both quarterly and annual sheets
+                retained_rows = df[df.iloc[:, 0].astype(str).str.contains('retained earnings', case=False, na=False)]
+                if not retained_rows.empty:
+                    relevant_rows = pd.concat([relevant_rows, retained_rows]).drop_duplicates()
 
                 # Always include liability lines for debt analysis
                 liability_rows = df[df.iloc[:, 0].astype(str).str.contains('liabilit', case=False, na=False)]
@@ -544,7 +553,7 @@ def create_shares_outstanding_analysis(ticker, output_dir='./charts'):
 
             # Define $-type and share-type columns, but exclude 'average common equity' from $-type
             dollar_keywords = ['value', 'equity', 'retained earnings', 'treasury', 'book', 'capital', 'cash', 'asset', 'liabilit', 'price', 'market']
-            dollar_cols = [col for col in shares_pivot.columns if any(x in str(col).lower() for x in dollar_keywords) and 'average common equity' not in str(col).lower()]
+            dollar_cols = [col for col in shares_pivot.columns if (any(x in str(col).lower() for x in dollar_keywords) or any(alias in str(col) for alias in retained_earnings_aliases)) and 'average common equity' not in str(col).lower()]
             share_cols = [col for col in shares_pivot.columns if col not in dollar_cols]
 
             # Chart 1: $-type metrics
@@ -1191,6 +1200,11 @@ def load_data(ticker=None):
         return None, None
 
 def prepare_quarterly_data(df):
+    # Ensure Stock-Based Compensation column exists and fill missing with 0
+    if 'Stock-Based Compensation' in df.columns:
+        df['stock_based_comp_millions'] = df['Stock-Based Compensation'].fillna(0) / 1_000_000
+    elif 'stock_based_comp_millions' not in df.columns:
+        df['stock_based_comp_millions'] = 0
     """Prepare quarterly data for plotting."""
     # Convert period to datetime for better plotting
     df = df.copy()
@@ -1347,9 +1361,16 @@ def prepare_annual_data(df):
         'Owner Earnings (Non-Bank)': 'owner_earnings_nonbank',
         'Owner Earnings': 'owner_earnings'
     }
+
     for csv_col, standard_col in financial_cols_map.items():
         if csv_col in df.columns:
             df[f'{standard_col}_millions'] = df[csv_col] / 1_000_000
+
+    # Ensure Stock-Based Compensation column exists and fill missing with 0
+    if 'Stock-Based Compensation' in df.columns:
+        df['stock_based_comp_millions'] = df['Stock-Based Compensation'].fillna(0) / 1_000_000
+    elif 'stock_based_comp_millions' not in df.columns:
+        df['stock_based_comp_millions'] = 0
 
     # Ensure 'owner_earnings_millions' exists for downstream code
     if 'owner_earnings_millions' not in df.columns:
@@ -1457,88 +1478,51 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False,
     n_years = len(recent_years)
     bar_width = max(0.08, min(0.15, 2.0 / n_years))  # Dynamic bar width
     
-    # Create positions for each year
-    year_positions = np.arange(n_years)
+    # Create positions for each year (only for years actually plotted)
+    year_positions = np.arange(len(recent_years))
     
     # Colors for each component
     colors = {
         'Net Income': '#2E86AB',
-        'Depreciation': '#A23B72', 
+        'Depreciation': '#A23B72',
+        'Stock-Based Compensation': '#7E57C2',
         'CapEx': '#F18F01',
         'WC Changes': '#C73E1D',
         'Owner Earnings': '#4CAF50'
     }
-    
-    # Create grouped waterfall charts for each year
+    # Define the order and labels of components to plot
+    components = [
+        ('Net Income', 'net_income_millions'),
+        ('Depreciation', 'depreciation_millions'),
+        ('Stock-Based Compensation', 'stock_based_comp_millions'),
+        ('CapEx', 'capex_millions')
+    ]
+    if not exclude_working_capital:
+        components.append(('WC Changes', 'working_capital_change_millions'))
+
+    n_components = len(components)
+    offsets = np.linspace(-n_components/2*bar_width + bar_width/2, n_components/2*bar_width - bar_width/2, n_components)
+
+    # Plot bars for each year
     for i, (_, year) in enumerate(recent_years.iterrows()):
         period = year['Period']
-        # Check for missing/NaN values in required columns
-        required_cols = ['net_income_millions', 'depreciation_millions', 'capex_millions', 'owner_earnings_millions']
-        if not exclude_working_capital:
-            required_cols.append('working_capital_change_millions')
-        missing = False
-        for col in required_cols:
-            if col not in year or pd.isna(year[col]):
-                print(f"[WATERFALL ERROR] Skipping period {period}: missing or NaN in column '{col}'")
-                missing = True
-                break
-        if missing:
-            continue
+        values = [year[label] for _, label in components]
+        bottoms = np.zeros(n_components)
+        # Cumulative stacking for waterfall
+        for j in range(1, n_components):
+            bottoms[j] = bottoms[j-1] + values[j-1]
 
-        # Component values
-        net_income = year['net_income_millions']
-        depreciation = year['depreciation_millions']
-        capex = year['capex_millions']
-        wc_change = year['working_capital_change_millions'] if 'working_capital_change_millions' in year else 0
-        owner_earnings = year['owner_earnings_millions']
-
-        # Calculate cumulative positions for waterfall
-        cumulative = [0]
-        cumulative.append(net_income)
-        cumulative.append(cumulative[-1] + depreciation)
-        cumulative.append(cumulative[-1] + capex)  # Add CapEx as-is (should be negative)
-        if not exclude_working_capital:
-            cumulative.append(cumulative[-1] - wc_change)
-
-        # Check that cumulative[-1] matches owner_earnings (allowing for small rounding error)
-        expected_oe = cumulative[-1] if not exclude_working_capital else cumulative[-1]
-        if not np.isclose(expected_oe, owner_earnings, atol=1e-2):
-            print(f"[WATERFALL WARNING] Owner Earnings mismatch for {period}: calculated {expected_oe}, reported {owner_earnings}")
-
-        # X position for this year's bars
         x_base = i
+        # Plot each component bar
+        for j, (comp_name, _) in enumerate(components):
+            ax.bar(x_base + offsets[j], values[j], bar_width,
+                   bottom=bottoms[j], color=colors[comp_name], alpha=0.8,
+                   edgecolor='black', linewidth=0.3,
+                   label=(f'+ {comp_name}' if comp_name != 'CapEx' and comp_name != 'Net Income' and j == 1 else comp_name) if i == 0 and j == 0 else "")
 
-        # Net Income (starts from 0)
-        # Only plot working capital bar if not exclude_working_capital
-        ax.bar(x_base - 2*bar_width, net_income, bar_width,
-            bottom=0, color=colors['Net Income'], alpha=0.8,
-            edgecolor='black', linewidth=0.3,
-            label='Net Income' if i == 0 else "")
-
-        # Depreciation (stacks on Net Income)
-        ax.bar(x_base - bar_width, depreciation, bar_width,
-            bottom=cumulative[1], color=colors['Depreciation'], alpha=0.8,
-            edgecolor='black', linewidth=0.3,
-            label='+ Depreciation' if i == 0 else "")
-
-        # CapEx (use as-is, should be negative in data)
-        ax.bar(x_base, capex, bar_width,  # Use raw value
-            bottom=cumulative[2], color=colors['CapEx'], alpha=0.8,
-            edgecolor='black', linewidth=0.3,
-            label='- CapEx' if i == 0 else "")
-
-        # Working Capital Changes (use as-is, should be positive in data)
-        if not exclude_working_capital:
-            wc_bar_value = -wc_change  # Subtract positive value
-            wc_color = colors['WC Changes'] if wc_bar_value < 0 else '#90EE90'
-            ax.bar(x_base + bar_width, wc_bar_value, bar_width,
-                bottom=cumulative[3], color=wc_color, alpha=0.8,
-                edgecolor='black', linewidth=0.3,
-                label='WC Changes' if i == 0 else "")
-
-
-        oe_x_position = x_base + 2*bar_width
         # Owner Earnings (plot as a total bar from zero)
+        owner_earnings = year['owner_earnings_millions']
+        oe_x_position = x_base + offsets[-1] + bar_width
         oe_color = colors['Owner Earnings'] if owner_earnings >= 0 else '#F44336'
         ax.bar(oe_x_position, owner_earnings, bar_width,
             bottom=0, color=oe_color, alpha=0.8,
@@ -1552,13 +1536,26 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False,
 
         # Add connecting line to show the flow to final result
         if owner_earnings >= 0:
-            last_cumulative_index = 3 if exclude_working_capital else 4
-            ax.plot([x_base + bar_width + bar_width/2, x_base + 2*bar_width - bar_width/2],
-                [cumulative[last_cumulative_index], owner_earnings/2], 'k--', alpha=0.3, linewidth=1)
+            ax.plot([x_base + offsets[-1] + bar_width/2, oe_x_position - bar_width/2],
+                [bottoms[-1] + values[-1], owner_earnings/2], 'k--', alpha=0.3, linewidth=1)
     
     # Formatting
-    ax.set_xticks(year_positions)
-    ax.set_xticklabels([str(int(y['Period'])) for _, y in recent_years.iterrows()])
+    import re
+    def period_label(period):
+        # Handles '2025', '2025Q2', etc.
+        if isinstance(period, (int, float)):
+            return str(int(period))
+        if isinstance(period, str):
+            m = re.match(r"(\d{4})Q(\d)", period)
+            if m:
+                return f"{m.group(1)} Q{m.group(2)}"
+            elif period.isdigit():
+                return period
+        return str(period)
+    # Set x-ticks and labels only for plotted bars
+    plotted_periods = [period_label(y['Period']) for _, y in recent_years.iterrows()]
+    ax.set_xticks(np.arange(len(plotted_periods)))
+    ax.set_xticklabels(plotted_periods)
     if mode_label is None:
         mode_label = "Bank/Insurance" if exclude_working_capital else "Non-Bank"
     ax.set_title(f'{ticker} Annual Owner Earnings Waterfall - All Years ({mode_label})', fontweight='bold', fontsize=16)
@@ -1569,16 +1566,15 @@ def create_annual_waterfall_chart(ax, df, ticker, exclude_working_capital=False,
     legend_elements = [
         Patch(facecolor='#2E86AB', alpha=0.8, label='Net Income'),
         Patch(facecolor='#A23B72', alpha=0.8, label='+ Depreciation'),
+        Patch(facecolor='#7E57C2', alpha=0.8, label='+ Stock Comp'),
         Patch(facecolor='#F18F01', alpha=0.8, label='- CapEx'),
     ]
-    
     # Only add working capital legend elements if not excluded (i.e., not a bank/insurance)
     if not exclude_working_capital:
         legend_elements.extend([
             Patch(facecolor='#C73E1D', alpha=0.8, label='WC Changes (-)'),
             Patch(facecolor='#90EE90', alpha=0.8, label='WC Changes (+)'),
         ])
-    
     legend_elements.extend([
         Patch(facecolor='#4CAF50', alpha=0.8, label='Owner Earnings (+)'),
         Patch(facecolor='#F44336', alpha=0.8, label='Owner Earnings (-)')
@@ -1613,7 +1609,8 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_l
     # Colors for each component
     colors = {
         'Net Income': '#2E86AB',
-        'Depreciation': '#A23B72', 
+        'Depreciation': '#A23B72',
+        'Stock-Based Compensation': '#7E57C2',
         'CapEx': '#F18F01',
         'WC Changes': '#C73E1D',
         'Owner Earnings': '#4CAF50'
@@ -1623,7 +1620,7 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_l
     for i, (_, quarter) in enumerate(recent_quarters.iterrows()):
         period = quarter['Period']
         # Check for missing/NaN values in required columns
-        required_cols = ['net_income_millions', 'depreciation_millions', 'capex_millions', 'owner_earnings_millions']
+        required_cols = ['net_income_millions', 'depreciation_millions', 'stock_based_comp_millions', 'capex_millions', 'owner_earnings_millions']
         if not exclude_working_capital:
             required_cols.append('working_capital_change_millions')
         missing = False
@@ -1638,6 +1635,7 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_l
         # Component values
         net_income = quarter['net_income_millions']
         depreciation = quarter['depreciation_millions']
+        stock_comp = quarter['stock_based_comp_millions']
         capex = quarter['capex_millions']
         wc_change = quarter['working_capital_change_millions'] if 'working_capital_change_millions' in quarter else 0
         owner_earnings = quarter['owner_earnings_millions']
@@ -1646,6 +1644,7 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_l
         cumulative = [0]
         cumulative.append(net_income)
         cumulative.append(cumulative[-1] + depreciation)
+        cumulative.append(cumulative[-1] + stock_comp)
         cumulative.append(cumulative[-1] + capex)  # Add CapEx as-is (should be negative)
         if not exclude_working_capital:
             cumulative.append(cumulative[-1] - wc_change)  # Subtract WC change
@@ -1673,9 +1672,15 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_l
             edgecolor='black', linewidth=0.3,
             label='+ Depreciation' if i == 0 else "")
 
+        # Stock-Based Compensation (stacks on Depreciation)
+        ax.bar(x_base, stock_comp, bar_width,
+            bottom=cumulative[2], color=colors['Stock-Based Compensation'], alpha=0.8,
+            edgecolor='black', linewidth=0.3,
+            label='+ Stock Comp' if i == 0 else "")
+
         # CapEx (use as-is, should be negative in data)
-        ax.bar(x_base, capex, bar_width,  # Use raw value
-            bottom=cumulative[2], color=colors['CapEx'], alpha=0.8,
+        ax.bar(x_base + bar_width, capex, bar_width,  # Use raw value
+            bottom=cumulative[3], color=colors['CapEx'], alpha=0.8,
             edgecolor='black', linewidth=0.3,
             label='- CapEx' if i == 0 else "")
 
@@ -1683,27 +1688,27 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_l
         if not exclude_working_capital:
             wc_bar_value = -wc_change  # Subtract positive value
             wc_color = colors['WC Changes'] if wc_bar_value < 0 else '#90EE90'
-            ax.bar(x_base + bar_width, wc_bar_value, bar_width,
-                bottom=cumulative[3], color=wc_color, alpha=0.8,
+            ax.bar(x_base + 2*bar_width, wc_bar_value, bar_width,
+                bottom=cumulative[4], color=wc_color, alpha=0.8,
                 edgecolor='black', linewidth=0.3,
                 label='WC Changes' if i == 0 else "")
 
-
         # Owner Earnings (plot as a total bar from zero)
+        oe_x_position = x_base + (3*bar_width if exclude_working_capital else 3*bar_width + bar_width)
         oe_color = colors['Owner Earnings'] if owner_earnings >= 0 else '#F44336'
-        ax.bar(x_base + 2*bar_width, owner_earnings, bar_width,
+        ax.bar(oe_x_position, owner_earnings, bar_width,
             bottom=0, color=oe_color, alpha=0.8,
             edgecolor='black', linewidth=0.5,
             label='Owner Earnings' if i == 0 else "")
 
         # Add value labels for Owner Earnings
-        ax.text(x_base + 2*bar_width, owner_earnings/2, f'${owner_earnings:,.0f}M',
+        ax.text(oe_x_position, owner_earnings/2, f'${owner_earnings:,.0f}M',
             ha='center', va='center', fontweight='bold', fontsize=8, rotation=90)
 
         # Add connecting line to show the flow to final result
         if owner_earnings >= 0:
             last_cumulative_index = 4 if not exclude_working_capital else 3
-            ax.plot([x_base + bar_width + bar_width/2, x_base + 2*bar_width - bar_width/2],
+            ax.plot([x_base + bar_width + bar_width/2, oe_x_position - bar_width/2],
                 [cumulative[last_cumulative_index], owner_earnings/2], 'k--', alpha=0.3, linewidth=1)
     
     # Formatting
@@ -1722,21 +1727,20 @@ def create_waterfall_chart(ax, df, ticker, exclude_working_capital=False, mode_l
     legend_elements = [
         Patch(facecolor='#2E86AB', alpha=0.8, label='Net Income'),
         Patch(facecolor='#A23B72', alpha=0.8, label='+ Depreciation'),
+        Patch(facecolor='#7E57C2', alpha=0.8, label='+ Stock Comp'),
         Patch(facecolor='#F18F01', alpha=0.8, label='- CapEx'),
     ]
-    
     # Only add working capital legend elements if not excluded (i.e., not a bank/insurance)
     if not exclude_working_capital:
         legend_elements.extend([
             Patch(facecolor='#C73E1D', alpha=0.8, label='WC Changes (-)'),
             Patch(facecolor='#90EE90', alpha=0.8, label='WC Changes (+)'),
         ])
-    
     legend_elements.extend([
         Patch(facecolor='#4CAF50', alpha=0.8, label='Owner Earnings (+)'),
         Patch(facecolor='#F44336', alpha=0.8, label='Owner Earnings (-)')
     ])
-    ax.legend(handles=legend_elements, loc='upper left', fontsize=9)
+    ax.legend(handles=legend_elements, loc='upper left', fontsize=10)
     
     ax.grid(True, alpha=0.3, axis='y')
     ax.axhline(y=0, color='black', linestyle='-', alpha=0.8)

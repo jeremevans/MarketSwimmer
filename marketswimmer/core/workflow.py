@@ -135,24 +135,36 @@ class AnalysisWorkflow:
                 
                 # Debug information
                 console.print(f"[dim]DEBUG: Saving to {annual_output}[/dim]")
-                console.print(f"[dim]DEBUG: Annual results shape: {annual_results.shape}[/dim]")
-                console.print(f"[dim]DEBUG: Quarterly results shape: {quarterly_results.shape}[/dim]")
+                if annual_results is not None:
+                    console.print(f"[dim]DEBUG: Annual results shape: {annual_results.shape}[/dim]")
+                else:
+                    console.print(f"[red]ERROR: Annual results are missing or invalid.[/red]")
+                if quarterly_results is not None:
+                    console.print(f"[dim]DEBUG: Quarterly results shape: {quarterly_results.shape}[/dim]")
+                else:
+                    console.print(f"[red]ERROR: Quarterly results are missing or invalid.[/red]")
                 
                 # Ensure directory exists
                 self.data_folder.mkdir(parents=True, exist_ok=True)
                 
                 # Save with error handling
-                try:
-                    annual_results.to_csv(annual_output, index=False)
-                    console.print(f"[dim]DEBUG: Annual CSV saved successfully[/dim]")
-                except Exception as e:
-                    console.print(f"[red]ERROR: Failed to save annual CSV: {e}[/red]")
-                    
-                try:
-                    quarterly_results.to_csv(quarterly_output, index=False)
-                    console.print(f"[dim]DEBUG: Quarterly CSV saved successfully[/dim]")
-                except Exception as e:
-                    console.print(f"[red]ERROR: Failed to save quarterly CSV: {e}[/red]")
+                if annual_results is not None:
+                    try:
+                        annual_results.to_csv(annual_output, index=False)
+                        console.print(f"[dim]DEBUG: Annual CSV saved successfully[/dim]")
+                    except Exception as e:
+                        console.print(f"[red]ERROR: Failed to save annual CSV: {e}[/red]")
+                else:
+                    console.print(f"[red]ERROR: Annual results are None. Skipping CSV save.")
+
+                if quarterly_results is not None:
+                    try:
+                        quarterly_results.to_csv(quarterly_output, index=False)
+                        console.print(f"[dim]DEBUG: Quarterly CSV saved successfully[/dim]")
+                    except Exception as e:
+                        console.print(f"[red]ERROR: Failed to save quarterly CSV: {e}[/red]")
+                else:
+                    console.print(f"[red]ERROR: Quarterly results are None. Skipping CSV save.")
                 
                 # Verify files were created
                 if annual_output.exists():

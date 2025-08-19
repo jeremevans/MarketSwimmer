@@ -7,6 +7,21 @@ import glob
 import pandas as pd
 
 class OwnerEarningsCalculator:
+    def _get_maintenance_capex_run_rate(self, periods=10):
+        """
+        Calculate maintenance CapEx as the average of the last N quarters of CapEx.
+        Returns the average value (float). If not enough data, returns 0.
+        """
+        capex_data = self.owner_earnings_data.get('capex', {})
+        if not capex_data:
+            return 0.0
+        # Sort periods (should be in YYYYQ or similar format)
+        sorted_periods = sorted(capex_data.keys(), reverse=True)
+        last_periods = sorted_periods[:periods]
+        capex_values = [capex_data[p] for p in last_periods if capex_data[p] is not None]
+        if not capex_values:
+            return 0.0
+        return sum(capex_values) / len(capex_values)
     def _find_or_empty(self, df, terms, periods_to_extract):
         result = self._find_financial_item(df, terms, periods_to_extract)
         return result if result is not None else {}
@@ -20,16 +35,164 @@ class OwnerEarningsCalculator:
             force_bank (bool, optional): Force treatment as bank financials
             force_insurance (bool, optional): Force treatment as insurance financials
         """
-        self.ticker = None
-        self.company_name = None
-        self.file_path = xlsx_file_path
+        self.meta = {
+            'ticker': None,
+            'company_name': None,
+            'file_path': xlsx_file_path
+        }
+        # Ensure company_name and ticker are set if file path is provided
+        if xlsx_file_path:
+            file_basename = os.path.basename(xlsx_file_path)
+            if '_' in file_basename:
+                parts = file_basename.split('_')
+                if len(parts) >= 3 and parts[0] == "financials" and parts[1] == "export":
+                    self.meta['ticker'] = parts[2].upper()
+                    self.meta['company_name'] = self.meta['ticker']
+                else:
+                    for part in parts:
+                        if 'export' in part.lower():
+                            idx = parts.index(part)
+                            if idx + 1 < len(parts):
+                                self.meta['ticker'] = parts[idx + 1].upper()
+                                self.meta['company_name'] = self.meta['ticker']
+                                break
+                    else:
+                        self.meta['ticker'] = parts[0].upper() if parts else "UNKNOWN"
+                        self.meta['company_name'] = self.meta['ticker']
+            else:
+                self.meta['company_name'] = file_basename.split('.')[0]
+                self.meta['ticker'] = self.meta['company_name'].upper()
+            if not self.meta.get('company_name'):
+                self.meta['company_name'] = file_basename.split('.')[0] if file_basename else "UNKNOWN"
         self.owner_earnings_data = {}
         self.force_bank = force_bank
         self.force_insurance = force_insurance
         self.preferred_data_type = None
-        self.income_statement = None
-        self.balance_sheet = None
-        self.cash_flow = None
+        self.statements = {
+            'income_statement': None,
+            'balance_sheet': None,
+            'cash_flow': None
+        }
+
+    def extract_owner_earnings_components(self):
+        """Extract owner earnings components from loaded financial statements."""
+        # Extract Net Income
+        net_income = self._find_financial_item(
+            self.statements['income_statement'],
+            ['net income common', 'net income', 'net earnings'],
+            40
+        )
+        # Extract Depreciation & Amortization
+        depreciation = self._find_financial_item(
+            self.statements['cash_flow'],
+            ['depreciation', 'depreciation & amortization', 'depreciation/amortization'],
+            40
+        )
+        # Extract CapEx (Capital Expenditures)
+        capex = self._find_financial_item(
+            self.statements['cash_flow'],
+            ['capital expenditures', 'capex', 'capital expenditure', 'purchase of property'],
+            40
+        )
+        # Extract Stock-Based Compensation (optional, fallback to 0 if not found)
+        stock_based_comp = self._find_financial_item(
+            self.statements['cash_flow'],
+            [
+                'stock-based compensation',
+                'stock based compensation',
+                'stock compensation',
+                'stockcomp',
+                'share-based compensation',
+                'share based compensation',
+                'share compensation',
+                'stock based comp',
+                'stock-based comp',
+                'stock awards',
+                'equity compensation',
+                'equity-based compensation',
+                'equity based compensation'
+            ],
+            40
+        )
+        print("DEBUG: stock_based_comp keys:", list(stock_based_comp.keys()))
+        # Extract Operating Cash Flow (optional, fallback to 0 if not found)
+        operating_cash_flow = self._find_financial_item(
+            self.statements['cash_flow'],
+            ['operating cash flow', 'net cash from operating activities', 'cash from operations'],
+            40
+        )
+        # Extract Working Capital Change (from balance sheet calculation)
+        working_capital_change = self._get_working_capital_changes_from_balance_sheet(40)
+
+        # Store in owner_earnings_data
+        self.owner_earnings_data = {
+            'net_income': net_income or {},
+            'depreciation': depreciation or {},
+            'capex': capex or {},
+            'stock_based_comp': stock_based_comp or {},
+            'operating_cash_flow': operating_cash_flow or {},
+            'working_capital_change': working_capital_change or {},
+        }
+        """Extract owner earnings components from loaded financial statements."""
+        # Extract Net Income
+        net_income = self._find_financial_item(
+            self.statements['income_statement'],
+            ['net income common', 'net income', 'net earnings'],
+            40
+        )
+        # Extract Depreciation & Amortization
+        depreciation = self._find_financial_item(
+            self.statements['cash_flow'],
+            ['depreciation', 'depreciation & amortization', 'depreciation/amortization'],
+            40
+        )
+        # Extract CapEx (Capital Expenditures)
+        capex = self._find_financial_item(
+            self.statements['cash_flow'],
+            ['capital expenditures', 'capex', 'capital expenditure', 'purchase of property'],
+            40
+        )
+        # Extract Stock-Based Compensation (optional, fallback to 0 if not found)
+        print("DEBUG: Cash flow statement first column values:")
+        print(self.statements['cash_flow'].iloc[:, 0].astype(str).tolist())
+        stock_based_comp = self._find_financial_item(
+            self.statements['cash_flow'],
+            [
+                'stock-based compensation',
+                'stock based compensation',
+                'stock compensation',
+                'stockcomp',
+                'share-based compensation',
+                'share based compensation',
+                'share compensation',
+                'stock based comp',
+                'stock-based comp',
+                'stock awards',
+                'equity compensation',
+                'equity-based compensation',
+                'equity based compensation'
+            ],
+            40
+        )
+        print("DEBUG: stock_based_comp keys:", list(stock_based_comp.keys()))
+        # Extract Operating Cash Flow (optional, fallback to 0 if not found)
+        operating_cash_flow = self._find_financial_item(
+            self.statements['cash_flow'],
+            ['operating cash flow', 'net cash from operating activities', 'cash from operations'],
+            40
+        )
+        # Extract Working Capital Change (from balance sheet calculation)
+        working_capital_change = self._get_working_capital_changes_from_balance_sheet(40)
+
+        # Store in owner_earnings_data
+        self.owner_earnings_data = {
+            'net_income': net_income or {},
+            'depreciation': depreciation or {},
+            'capex': capex or {},
+            'stock_based_comp': stock_based_comp or {},
+            'operating_cash_flow': operating_cash_flow or {},
+            'working_capital_change': working_capital_change or {},
+        }
     def _quarter_to_number(self, month_part):
         """Convert a month abbreviation to a quarter number (1-4)."""
         month_part = month_part.strip().lower()
@@ -66,28 +229,53 @@ class OwnerEarningsCalculator:
     Calculator for Warren Buffett's owner earnings and related financial metrics.
     Handles extraction, calculation, and reporting for annual and quarterly data.
     """
+
     def calculate_owner_earnings(self):
-        """Calculate owner earnings for each available year."""
+        """Calculate owner earnings for each available period (year or quarter)."""
         if not self.owner_earnings_data:
             self.extract_owner_earnings_components()
 
-        print(f"\n[MONEY] Calculating Owner Earnings for {self.company_name}...")
-        # Get all available years
-        all_years = set()
+        print(f"\n[MONEY] Calculating Owner Earnings for {self.meta['company_name']}...")
+        # Get all available periods (not just years)
+        all_periods = set()
         for component in self.owner_earnings_data.values():
-            all_years.update(component.keys())
+            if component is None:
+                continue
+            all_periods.update(component.keys())
+
+        if not all_periods:
+            print("[ERROR] No available periods found in owner earnings data. Skipping calculation.")
+            return {}
 
         owner_earnings = {}
 
-        for year in sorted(all_years, reverse=True):
+        for period in sorted(all_periods, reverse=True):
             try:
-                data = self._gather_components_for_year(year)
-                owner_earnings[year] = self._assemble_owner_earnings_row(data)
-            except (KeyError, ValueError, TypeError) as e:
-                print(f"[WARNING]  Error calculating owner earnings for {year}: {e}")
+                data = self._gather_components_for_period(period)
+                if data is None or not isinstance(data, dict):
+                    print(f"[WARNING] No data found for period {period}. Skipping.")
+                    continue
+                owner_earnings[period] = self._assemble_owner_earnings_row(data)
+            except (KeyError, ValueError, TypeError, AttributeError) as e:
+                print(f"[WARNING]  Error calculating owner earnings for {period}: {e}")
                 continue
 
+        if not owner_earnings:
+            print("[ERROR] No owner earnings could be calculated for any period.")
         return owner_earnings
+
+    def _gather_components_for_period(self, period):
+        """
+        Gather all relevant owner earnings components for a given period (year or quarter) from self.owner_earnings_data.
+        """
+        return {
+            'net_income': self.owner_earnings_data.get('net_income', {}).get(period, 0),
+            'depreciation': self.owner_earnings_data.get('depreciation', {}).get(period, 0),
+            'stock_based_comp': self.owner_earnings_data.get('stock_based_comp', {}).get(period, 0),
+            'capex': self.owner_earnings_data.get('capex', {}).get(period, 0),
+            'working_capital_change': self.owner_earnings_data.get('working_capital_change', {}).get(period, 0),
+            'operating_cash_flow': self.owner_earnings_data.get('operating_cash_flow', {}).get(period, 0)
+        }
 
     def _gather_components_for_year(self, year):
         """
@@ -126,6 +314,7 @@ class OwnerEarningsCalculator:
             'net_income': net_income,
             'depreciation': depreciation,
             'capex': capex,
+            'stock_based_comp': stock_comp,
             'working_capital_change': wc_change,
             'owner_earnings': owner_earnings_value
         }
@@ -187,9 +376,8 @@ class OwnerEarningsCalculator:
                 return None
 
     def _get_quarter_priority(self, month_part):
-        """Return a numeric quarter priority for a given month abbreviation."""
         if month_part.startswith('Jan') or month_part.startswith('Mar'):
-            return 1
+            return 1  # March
         if month_part.startswith('Apr') or month_part.startswith('Jun'):
             return 2
         if month_part.startswith('Jul') or month_part.startswith('Sep'):
@@ -202,28 +390,46 @@ class OwnerEarningsCalculator:
         """
         Build a DataFrame from owner earnings dictionary for both annual and quarterly calculations.
         """
+        if not owner_earnings or not isinstance(owner_earnings, dict):
+            print("[ERROR] No owner earnings data provided for DataFrame generation.")
+            return None
         df_data = []
         for period, data in owner_earnings.items():
+            if data is None or not isinstance(data, dict):
+                print(f"[WARNING] Skipping period {period} due to missing or invalid data.")
+                continue
             stock_comp = data.get('stock_based_comp', 0)
+            print(f"DEBUG: Building row for period {period}")
+            print(f"  stock_comp: {stock_comp}")
+            print(f"  data: {data}")
             oe_bank = self._calculate_owner_earnings_value(
-                data['net_income'], data['depreciation'], stock_comp, data['capex'],
-                data['working_capital_change'], is_bank=True)
+                data.get('net_income', 0), data.get('depreciation', 0), stock_comp, data.get('capex', 0),
+                data.get('working_capital_change', 0), is_bank=True)
             oe_nonbank = self._calculate_owner_earnings_value(
-                data['net_income'], data['depreciation'], stock_comp, data['capex'],
-                data['working_capital_change'], is_bank=False, is_insurance=False)
+                data.get('net_income', 0), data.get('depreciation', 0), stock_comp, data.get('capex', 0),
+                data.get('working_capital_change', 0), is_bank=False, is_insurance=False)
             owner_earnings_value = oe_bank if is_bank else oe_nonbank
             row = {
                 'Period': period,
-                'Net Income': data['net_income'],
-                'Depreciation': data['depreciation'],
-                'CapEx': data['capex'],
-                'Working Capital Change': data['working_capital_change'],
+                'Net Income': data.get('net_income', 0),
+                'Depreciation': data.get('depreciation', 0),
+                'Stock-Based Compensation': stock_comp,
+                'Non-Cash Items': data.get('depreciation', 0) + stock_comp,
+                'CapEx': data.get('capex', 0),
+                'Working Capital Change': data.get('working_capital_change', 0),
                 'Owner Earnings (Bank)': oe_bank,
                 'Owner Earnings (Non-Bank)': oe_nonbank,
                 'Owner Earnings': owner_earnings_value
             }
             df_data.append(row)
-        return pd.DataFrame(df_data)
+        if not df_data:
+            print("[ERROR] No valid owner earnings rows to build DataFrame.")
+            return None
+        df = pd.DataFrame(df_data)
+        if df.empty:
+            print("[ERROR] Owner earnings DataFrame is empty after construction.")
+            return None
+        return df
 
     def _calculate_owner_earnings_value(
         self, net_income, depreciation, stock_comp, capex, wc_change,
@@ -231,14 +437,18 @@ class OwnerEarningsCalculator:
     ):
         """
         Centralized calculation for owner earnings.
-        For banks/insurance: OE = Net Income + Depreciation + Stock-Based Comp - CapEx
+        For banks/insurance: OE = Net Income + Depreciation + Stock-Based Comp + CapEx
         For non-banks:
-            OE = Net Income + Depreciation + Stock-Based Comp - CapEx - WC Change
+            OE = Net Income + Depreciation + Stock-Based Comp + CapEx - Working Capital Changes
+
+        Note: CapEx is typically negative in financials when investment is made (cash outflow),
+        so we add it to the formula to get the correct effect (reduce owner earnings).
+        This matches Buffett's definition and standard financial statement conventions.
         """
         non_cash = depreciation + stock_comp
         if is_bank or is_insurance:
-            return net_income + non_cash - capex
-        return net_income + non_cash - capex - wc_change
+            return net_income + non_cash + capex
+        return net_income + non_cash + capex - wc_change
 
 
     def load_financial_data(self, xlsx_file_path):
@@ -248,7 +458,7 @@ class OwnerEarningsCalculator:
         Args:
             xlsx_file_path (str): Path to the XLSX file with financial data
         """
-        self.file_path = xlsx_file_path
+        self.meta['file_path'] = xlsx_file_path
         file_basename = os.path.basename(xlsx_file_path)
 
         # Extract company name and ticker from filename
@@ -256,32 +466,36 @@ class OwnerEarningsCalculator:
             parts = file_basename.split('_')
             # For standard format "financials_export_TICKER_date", ticker is at index 2
             if len(parts) >= 3 and parts[0] == "financials" and parts[1] == "export":
-                self.ticker = parts[2].upper()
-                self.company_name = self.ticker  # Use ticker as company name
+                self.meta['ticker'] = parts[2].upper()
+                self.meta['company_name'] = self.meta['ticker']  # Use ticker as company name
             else:
                 # Look for ticker in filename (usually after 'export' and before date)
                 for part in parts:
                     if 'export' in part.lower():
                         idx = parts.index(part)
                         if idx + 1 < len(parts):
-                            self.ticker = parts[idx + 1].upper()
-                            self.company_name = self.ticker
+                            self.meta['ticker'] = parts[idx + 1].upper()
+                            self.meta['company_name'] = self.meta['ticker']
                             break
                 else:
                     # Fallback: use first part as ticker
-                    self.ticker = parts[0].upper() if parts else "UNKNOWN"
-                    self.company_name = self.ticker
+                    self.meta['ticker'] = parts[0].upper() if parts else "UNKNOWN"
+                    self.meta['company_name'] = self.meta['ticker']
         else:
-            self.company_name = file_basename.split('.')[0]
-            self.ticker = self.company_name.upper()
+            self.meta['company_name'] = file_basename.split('.')[0]
+            self.meta['ticker'] = self.meta['company_name'].upper()
+
+        # Ensure company_name is always a string
+        if not self.meta.get('company_name'):
+            self.meta['company_name'] = file_basename.split('.')[0] if file_basename else "UNKNOWN"
 
     def load_financial_statements(self):
         """Load all financial statement tabs from the XLSX file."""
         try:
-            print(f"[DATA] Loading financial data from: {os.path.basename(self.file_path)}")
+            print(f"[DATA] Loading financial data from: {os.path.basename(self.meta['file_path'])}")
 
             # Get all sheet names
-            xl_file = pd.ExcelFile(self.file_path)
+            xl_file = pd.ExcelFile(self.meta['file_path'])
             sheet_names = xl_file.sheet_names
             print(f"[INFO] Available sheets: {sheet_names}")
 
@@ -307,9 +521,12 @@ class OwnerEarningsCalculator:
 
             # Load the sheets
             if income_sheet:
-                self.income_statement = pd.read_excel(self.file_path, sheet_name=income_sheet)
+                self.statements['income_statement'] = pd.read_excel(self.meta['file_path'], sheet_name=income_sheet)
                 print(f"[OK] Loaded Income Statement: {income_sheet}")
-                print(f"   [DATA] Shape: {self.income_statement.shape}")
+                if self.statements['income_statement'] is not None:
+                    print(f"   [DATA] Shape: {self.statements['income_statement'].shape}")
+                else:
+                    print("   [ERROR] Income Statement DataFrame is None!")
                 data_type = (
                     "Annual" if ", A" in income_sheet else (
                         "Quarterly" if ", Q" in income_sheet else "Unknown"
@@ -318,9 +535,12 @@ class OwnerEarningsCalculator:
                 print(f"   [DATE] Data type: {data_type}")
 
             if balance_sheet:
-                self.balance_sheet = pd.read_excel(self.file_path, sheet_name=balance_sheet)
+                self.statements['balance_sheet'] = pd.read_excel(self.meta['file_path'], sheet_name=balance_sheet)
                 print(f"[OK] Loaded Balance Sheet: {balance_sheet}")
-                print(f"   [DATA] Shape: {self.balance_sheet.shape}")
+                if self.statements['balance_sheet'] is not None:
+                    print(f"   [DATA] Shape: {self.statements['balance_sheet'].shape}")
+                else:
+                    print("   [ERROR] Balance Sheet DataFrame is None!")
                 data_type = (
                     "Annual" if ", A" in balance_sheet else (
                         "Quarterly" if ", Q" in balance_sheet else "Unknown"
@@ -329,9 +549,12 @@ class OwnerEarningsCalculator:
                 print(f"   [DATE] Data type: {data_type}")
 
             if cashflow_sheet:
-                self.cash_flow = pd.read_excel(self.file_path, sheet_name=cashflow_sheet)
+                self.statements['cash_flow'] = pd.read_excel(self.meta['file_path'], sheet_name=cashflow_sheet)
                 print(f"[OK] Loaded Cash Flow Statement: {cashflow_sheet}")
-                print(f"   [DATA] Shape: {self.cash_flow.shape}")
+                if self.statements['cash_flow'] is not None:
+                    print(f"   [DATA] Shape: {self.statements['cash_flow'].shape}")
+                else:
+                    print("   [ERROR] Cash Flow DataFrame is None!")
                 data_type = (
                     "Annual" if ", A" in cashflow_sheet else (
                         "Quarterly" if ", Q" in cashflow_sheet else "Unknown"
@@ -354,10 +577,10 @@ class OwnerEarningsCalculator:
         """Load financial statements of a specific type (Annual or Quarterly)."""
         print(
             f"[DATA] Loading {data_type.lower()} financial data from: "
-            f"{os.path.basename(self.file_path)}"
+            f"{os.path.basename(self.meta['file_path'])}"
         )
 
-        xl_file = pd.ExcelFile(self.file_path)
+        xl_file = pd.ExcelFile(self.meta['file_path'])
         sheet_names = xl_file.sheet_names
         suffix = ', A' if data_type == 'Annual' else ', Q'
         sheet_types = {
@@ -369,7 +592,7 @@ class OwnerEarningsCalculator:
         for key, possible_names in sheet_types.items():
             sheet_name = self._find_sheet(sheet_names, possible_names)
             if sheet_name:
-                loaded_sheets[key] = pd.read_excel(self.file_path, sheet_name=sheet_name)
+                loaded_sheets[key] = pd.read_excel(self.meta['file_path'], sheet_name=sheet_name)
                 print(
                     f"[OK] Loaded {key.replace('_', ' ').title()}: {sheet_name}"
                 )
@@ -379,11 +602,11 @@ class OwnerEarningsCalculator:
                     f"[ERROR] Could not find {key.replace('_', ' ').title()} "
                     f"sheet for type: {data_type}"
                 )
-        self.income_statement = loaded_sheets['income_statement']
-        self.balance_sheet = loaded_sheets['balance_sheet']
-        self.cash_flow = loaded_sheets['cash_flow']
+        self.statements['income_statement'] = loaded_sheets['income_statement']
+        self.statements['balance_sheet'] = loaded_sheets['balance_sheet']
+        self.statements['cash_flow'] = loaded_sheets['cash_flow']
 
-        if self.balance_sheet is None:
+        if self.statements['balance_sheet'] is None:
             print("[ERROR] Balance sheet not loaded, cannot extract working capital components.")
             return {}
 
@@ -396,12 +619,12 @@ class OwnerEarningsCalculator:
 
     def _get_working_capital_changes_from_balance_sheet(self, periods_to_extract):
         current_assets = self._find_financial_item(
-            self.balance_sheet,
+            self.statements['balance_sheet'],
             ['total current assets', 'current assets'],
             periods_to_extract
         )
         current_liabilities = self._find_financial_item(
-            self.balance_sheet,
+            self.statements['balance_sheet'],
             ['total current liabilities', 'current liabilities'],
             periods_to_extract
         )
@@ -409,6 +632,7 @@ class OwnerEarningsCalculator:
             print("   [ERROR] Could not find current assets or liabilities in balance sheet")
             return {}
         all_years = set(current_assets.keys()) | set(current_liabilities.keys())
+        all_periods = set(current_assets.keys()) | set(current_liabilities.keys())
         if current_assets:
             print(
                 f"   [CHART] Current Assets: {current_assets}"
@@ -416,23 +640,24 @@ class OwnerEarningsCalculator:
         if current_liabilities:
             print(f"   [DECLINE] Current Liabilities: {current_liabilities}")
         working_capital_levels = {
-            year: current_assets.get(year, 0) - current_liabilities.get(year, 0)
-            for year in all_years
+            period: current_assets.get(period, 0) - current_liabilities.get(period, 0)
+            for period in all_periods
         }
         print(f"   [MONEY] Working Capital Levels: {working_capital_levels}")
-        self._print_debt_analysis(self.balance_sheet, periods_to_extract)
+        self._print_debt_analysis(self.statements['balance_sheet'], periods_to_extract)
         print("\n   [DATA] WORKING CAPITAL CHANGES:")
         sorted_years = sorted(working_capital_levels.keys())
+        sorted_periods = sorted(working_capital_levels.keys())
         working_capital_changes = {}
-        for i in range(1, len(sorted_years)):
-            current_year = sorted_years[i]
-            previous_year = sorted_years[i-1]
-            current_wc = working_capital_levels[current_year]
-            previous_wc = working_capital_levels[previous_year]
+        for i in range(1, len(sorted_periods)):
+            current_period = sorted_periods[i]
+            previous_period = sorted_periods[i-1]
+            current_wc = working_capital_levels[current_period]
+            previous_wc = working_capital_levels[previous_period]
             wc_change = current_wc - previous_wc
-            working_capital_changes[current_year] = wc_change
+            working_capital_changes[current_period] = wc_change
             print(
-                f"   [YEAR] {current_year}: WC change from ${previous_wc:,.0f} "
+                f"   [YEAR] {current_period}: WC change from ${previous_wc:,.0f} "
                 f"to ${current_wc:,.0f} = ${wc_change:,.0f}"
             )
         return working_capital_changes
@@ -461,36 +686,45 @@ class OwnerEarningsCalculator:
         """Print available financial line items for debugging."""
         print("\n[SEARCH] DEBUG: Available financial line items...")
 
-        if self.income_statement is not None:
-            print(f"\n[DATA] INCOME STATEMENT ({self.income_statement.shape}):")
-            print(f"   Columns: {list(self.income_statement.columns)}")
+        if self.statements['income_statement'] is not None:
+            if self.statements['income_statement'] is not None:
+                print(f"\n[DATA] INCOME STATEMENT ({self.statements['income_statement'].shape}):")
+            else:
+                print("\n[ERROR] INCOME STATEMENT DataFrame is None!")
+            print(f"   Columns: {list(self.statements['income_statement'].columns)}")
             print("   First few rows of first column:")
             try:
-                first_col = self.income_statement.iloc[:, 0]
+                first_col = self.statements['income_statement'].iloc[:, 0]
                 for i, item in enumerate(first_col.head(15)):
                     if pd.notna(item):
-                        print("   {}: {}".format(i, item))
+                        print(f"   {i}: {item}")
             except (KeyError, IndexError, ValueError, TypeError) as e:
                 print(f"   Error reading income statement: {e}")
 
-        if self.cash_flow is not None:
-            print(f"\n[MONEY] CASH FLOW STATEMENT ({self.cash_flow.shape}):")
-            print(f"   Columns: {list(self.cash_flow.columns)}")
+        if self.statements['cash_flow'] is not None:
+            if self.statements['cash_flow'] is not None:
+                print(f"\n[MONEY] CASH FLOW STATEMENT ({self.statements['cash_flow'].shape}):")
+            else:
+                print("\n[ERROR] CASH FLOW DataFrame is None!")
+            print(f"   Columns: {list(self.statements['cash_flow'].columns)}")
             print("   First few rows of first column:")
             try:
-                first_col = self.cash_flow.iloc[:, 0]
+                first_col = self.statements['cash_flow'].iloc[:, 0]
                 for i, item in enumerate(first_col.head(15)):
                     if pd.notna(item):
                         print(f"   {i}: {item}")
             except (KeyError, IndexError, ValueError, TypeError) as e:
                 print(f"   Error reading cash flow: {e}")
 
-        if self.balance_sheet is not None:
-            print(f"\n[INFO] BALANCE SHEET ({self.balance_sheet.shape}):")
-            print(f"   Columns: {list(self.balance_sheet.columns)}")
+        if self.statements['balance_sheet'] is not None:
+            if self.statements['balance_sheet'] is not None:
+                print(f"\n[INFO] BALANCE SHEET ({self.statements['balance_sheet'].shape}):")
+            else:
+                print("\n[ERROR] BALANCE SHEET DataFrame is None!")
+            print(f"   Columns: {list(self.statements['balance_sheet'].columns)}")
             print("   First few rows of first column:")
             try:
-                first_col = self.balance_sheet.iloc[:, 0]
+                first_col = self.statements['balance_sheet'].iloc[:, 0]
                 for i, item in enumerate(first_col.head(15)):
                     if pd.notna(item):
                         print(f"   {i}: {item}")
@@ -516,162 +750,57 @@ class OwnerEarningsCalculator:
         print(f"   [SEARCH] Searching for: {search_terms}")
 
         def get_year_cols(search_df):
-            year_cols = []
+            period_cols = []
             for col in search_df.columns:
                 col_str = str(col)
                 try:
                     period_info = self._parse_period_from_column(col_str)
                     if period_info is not None:
                         year, quarter_priority, month_part = period_info
-                        year_cols.append((col, year, quarter_priority, month_part))
-                except Exception:
-                    continue
-            year_cols.sort(key=lambda x: (x[1], x[2]), reverse=True)
-            return year_cols
-
-        def extract_result(row_data, year_cols):
-            result = {}
-            processed_periods = set()
-            for col, year, _, period in year_cols:
-                try:
-                    value = row_data[col]
-                    if pd.notna(value):
-                        numeric_value = self._clean_numeric_value(value)
-                        if numeric_value is None:
-                            continue
-                        if (
-                            hasattr(self, 'preferred_data_type') and
-                            self.preferred_data_type == 'Quarterly'
-                        ):
-                            period_key = (
-                                f"{year}Q{self._quarter_to_number(period)}"
-                                if period != "Annual" else year
-                            )
+                        if quarter_priority == 5:
+                            period_key = str(year)
                         else:
-                            period_key = year
-                        if period_key not in processed_periods:
-                            result[period_key] = numeric_value
-                            processed_periods.add(period_key)
-                            if len(processed_periods) >= years_to_extract:
-                                break
-                except (KeyError, IndexError, ValueError, TypeError) as e:
-                    print(f"      [WARNING]  Error processing {col}: {e}")
+                            period_key = f"{year}Q{quarter_priority}"
+                        period_cols.append((col, period_key, year, quarter_priority, month_part))
+                except (ValueError, TypeError, AttributeError):
                     continue
-            return result
+            period_cols.sort(key=lambda x: (x[2], x[3]), reverse=True)
+            return period_cols
 
-        try:
-            search_df = df.copy()
-            if len(search_df.columns) > 0:
-                search_df = search_df.set_index(search_df.columns[0])
-        except Exception:
-            search_df = df.copy()
+        # Prefer exact, case-insensitive match first, then fallback to partial match
+        first_col = df.iloc[:, 0].astype(str).str.strip().str.lower()
+        search_terms_lower = [term.strip().lower() for term in search_terms]
+        # Try exact match first
+        matches = first_col[first_col.isin(search_terms_lower)]
+        if not matches.empty:
+            row_idx = matches.index[0]
+        else:
+            # Fallback: partial match
+            mask = first_col.apply(lambda x: any(term in x for term in search_terms_lower))
+            matches = mask[mask].index
+            if len(matches) == 0:
+                return {}
+            row_idx = matches[0]
 
-        for search_term in search_terms:
-            print(f"      Looking for: '{search_term}'")
-            for idx in search_df.index:
-                if pd.notna(idx) and search_term.lower() in str(idx).lower():
-                    print(f"      [OK] Found match: '{idx}'")
-                    row_data = search_df.loc[idx]
-                    year_cols = get_year_cols(search_df)
-                    year_col_labels = [
-                        f"{col}({year}-{quarter})" if len(col_data) > 3 else f"{col}({year})"
-                        for col_data in year_cols[:10]
-                        for col, year, priority, quarter in [col_data]
-                    ]
-                    print(f"      [DATES] Found year columns: {year_col_labels}")
-                    result = extract_result(row_data, year_cols)
-                    if result:
-                        print(f"      [CHART] Extracted data: {result}")
-                        return result
-                    else:
-                        print("      [ERROR] No valid numeric data found")
-        print("      [ERROR] No matches found for any search terms")
-        return {}
-
-
-    def extract_owner_earnings_components(self):
-        """Extract all components needed for owner earnings calculation."""
-        print(f"\n[SEARCH] Extracting Owner Earnings components for {self.company_name}...")
-
-        periods_to_extract = 40 if getattr(self, 'preferred_data_type', None) == 'Quarterly' else 10
-
-        # Define all terms for each component
-        component_terms = {
-            'net_income': [
-                'net income', 'net earnings', 'profit after tax', 'net profit',
-                'income from continuing operations', 'earnings'
-            ],
-            'operating_cash_flow': [
-                'cash flow from operating activities', 'operating cash flow',
-                'net cash from operations', 'cash flow from operations',
-                'operating activities', 'cash from operations'
-            ],
-            'depreciation': [
-                'depreciation', 'amortization', 'depreciation and amortization',
-                'depletion', 'depreciation & amortization'
-            ],
-            'stock_based_comp': [
-                'stock-based compensation', 'share-based compensation', 'stock compensation',
-                'stock option expense', 'equity compensation', 'stock-based comp', 'stock options'
-            ],
-            'capex': [
-                'capital expenditures', 'capex', 'capital expenditure',
-                'purchase of property', 'investments in property', 'additions to property'
-            ],
-            'working_capital_change': [
-                'working capital', 'change in working capital', 'changes in working capital',
-                'working capital changes', 'change in net working capital'
-            ]
-        }
-
-        # Map of which DataFrame to use for each component
-        component_sources = {
-            'net_income': self.income_statement,
-            'operating_cash_flow': self.cash_flow,
-            'depreciation': self.cash_flow,
-            'stock_based_comp': self.cash_flow,
-            'capex': self.cash_flow,
-            'working_capital_change': self.cash_flow
-        }
-
-        # Extract components
-        data = {}
-        for key, terms in component_terms.items():
-            data[key] = self._find_or_empty(component_sources[key], terms, periods_to_extract)
-
-        # Fallback for depreciation
-        if not data['depreciation']:
-            data['depreciation'] = self._find_or_empty(
-                self.income_statement, component_terms['depreciation'], periods_to_extract
-            )
-        # Fallback for stock_based_comp
-        if not data['stock_based_comp']:
-            data['stock_based_comp'] = self._find_or_empty(
-                self.income_statement, component_terms['stock_based_comp'], periods_to_extract
-            )
-
-        # Working capital logic
-        if not data['working_capital_change'] and self.balance_sheet is not None:
-            print("   [TIP] Calculating working capital changes from balance sheet...")
-            data['working_capital_change'] = (
-                self._calculate_working_capital_from_balance_sheet(periods_to_extract) or {}
-            )
-        if not data['working_capital_change']:
-            print(
-                "   [TIP] Direct working capital not found, "
-                "calculating from cash flow components..."
-            )
-            data['working_capital_change'] = self._calculate_working_capital_from_components(
-                periods_to_extract
-            )
-
-        self.owner_earnings_data = data
-        return self.owner_earnings_data
+        # Extract values for the found row
+        row = df.iloc[row_idx]
+        period_cols = get_year_cols(df)
+        result = {}
+        for col, period_key, year, quarter_priority, month_part in period_cols[:years_to_extract]:
+            try:
+                value = row[col]
+                if pd.isna(value) or (isinstance(value, str) and not value.replace('.', '', 1).replace('-', '', 1).isdigit()):
+                    value = 0
+                result[period_key] = float(value)
+            except Exception:
+                continue
+        print("DEBUG: Extracted financial item results:", result)
+        return result
 
     def _calculate_working_capital_from_components(self, periods_to_extract):
         # Get individual working capital components
         receivables_change = self._find_or_empty(
-            self.cash_flow,
+            self.statements['cash_flow'],
             [
                 'accounts receivable',
                 'change in accounts receivable',
@@ -681,7 +810,7 @@ class OwnerEarningsCalculator:
             periods_to_extract
         )
         inventory_change = self._find_or_empty(
-            self.cash_flow,
+            self.statements['cash_flow'],
             [
                 'inventory',
                 'change in inventory',
@@ -691,7 +820,7 @@ class OwnerEarningsCalculator:
             periods_to_extract
         )
         payables_change = self._find_or_empty(
-            self.cash_flow,
+            self.statements['cash_flow'],
             [
                 'accounts payable',
                 'payables change',
@@ -805,14 +934,14 @@ class OwnerEarningsCalculator:
                 )
             return changes
 
-        assets, liabilities = get_assets_liabilities(self.balance_sheet, periods_to_extract)
+        assets, liabilities = get_assets_liabilities(self.statements['balance_sheet'], periods_to_extract)
         if not assets and not liabilities:
             print("   [ERROR] Could not find current assets or liabilities in balance sheet")
             return {}
 
         levels = get_working_capital_levels(assets, liabilities)
         print("\n   [SEARCH] DEBT ANALYSIS FOR RESTRUCTURING CHECK:")
-        analyze_debt(self.balance_sheet, periods_to_extract)
+        analyze_debt(self.statements['balance_sheet'], periods_to_extract)
         print("\n   [DATA] WORKING CAPITAL CHANGES:")
         changes = get_working_capital_changes(levels)
         return changes
@@ -828,11 +957,11 @@ class OwnerEarningsCalculator:
         indicators = 0
 
         # 1. Company name contains insurance-related terms
-        if self.company_name:
+        if self.meta['company_name']:
             insurance_terms = [
                 'insurance', 'life', 'health', 'casualty', 'assurance', 'reinsurance', 'lnc'
             ]
-            company_lower = self.company_name.lower()
+            company_lower = self.meta['company_name'].lower()
             for term in insurance_terms:
                 if term in company_lower:
                     indicators += 1
@@ -840,11 +969,11 @@ class OwnerEarningsCalculator:
                     break
 
         # 2. Ticker symbol indicates insurance (LNC, AIG, MET, etc.)
-        if hasattr(self, 'ticker') and self.ticker:
+        if self.meta['ticker']:
             insurance_tickers = ['lnc', 'aig', 'met', 'pru', 'afl', 'unh', 'hum', 'ci']
-            if self.ticker.lower() in insurance_tickers:
+            if self.meta['ticker'].lower() in insurance_tickers:
                 indicators += 1
-                print(f"   [DETECT] Insurance ticker detected: {self.ticker}")
+                print(f"   [DETECT] Insurance ticker detected: {self.meta['ticker']}")
 
         # 3. Very large working capital changes relative to net income
         # (typical of insurance reserves)
@@ -857,8 +986,8 @@ class OwnerEarningsCalculator:
                 total_years = len(wc_changes)
 
                 for year in wc_changes:
-                    wc_change = abs(wc_changes.get(year, 0))
-                    net_income = abs(net_incomes.get(year, 1))  # Avoid division by zero
+                    wc_change =(wc_changes.get(year, 0))
+                    net_income = (net_incomes.get(year, 1))  # Avoid division by zero
 
                     if net_income > 0 and wc_change > 2 * net_income:  # WC change > 2x net income
                         large_wc_count += 1
@@ -908,8 +1037,8 @@ class OwnerEarningsCalculator:
                 large_wc_count = 0
                 total_years = len(wc_changes)
                 for year in wc_changes:
-                    wc_change = abs(wc_changes.get(year, 0))
-                    net_income = abs(net_incomes.get(year, 1))
+                    wc_change = (wc_changes.get(year, 0))
+                    net_income = (net_incomes.get(year, 1))
                     if net_income > 0 and wc_change > 5 * net_income:
                         large_wc_count += 1
                 if total_years > 0 and large_wc_count / total_years > 0.5:
@@ -927,8 +1056,8 @@ class OwnerEarningsCalculator:
                 low_capex_count = 0
                 total_years = len(capex_data)
                 for year in capex_data:
-                    capex = abs(capex_data.get(year, 0))
-                    net_income = abs(net_incomes.get(year, 1))
+                    capex = (capex_data.get(year, 0))
+                    net_income = (net_incomes.get(year, 1))
                     if net_income > 0 and capex < 0.2 * net_income:
                         low_capex_count += 1
                 if total_years > 0 and low_capex_count / total_years > 0.6:
@@ -940,9 +1069,9 @@ class OwnerEarningsCalculator:
             return False
 
         indicators = 0
-        if self.company_name and has_banking_term(self.company_name):
+        if self.meta['company_name'] and has_banking_term(self.meta['company_name']):
             indicators += 1
-        if hasattr(self, 'ticker') and self.ticker and has_banking_ticker(self.ticker):
+        if self.meta['ticker'] and has_banking_ticker(self.meta['ticker']):
             indicators += 1
         if hasattr(self, 'owner_earnings_data') and self.owner_earnings_data:
             if has_massive_wc_changes(self.owner_earnings_data):
@@ -957,31 +1086,53 @@ class OwnerEarningsCalculator:
         Args:
             period_type (str): 'Annual' or 'Quarterly'
         Returns:
-            pd.DataFrame: Owner earnings DataFrame for the specified period type.
+            pd.DataFrame or None: Owner earnings DataFrame for the specified period type, or None if unavailable.
         """
         self.preferred_data_type = period_type
         self.load_financial_statements_by_type(period_type)
         owner_earnings = self.calculate_owner_earnings()
         is_bank = self.force_bank or self._detect_bank()
-        if owner_earnings:
-            return self._build_owner_earnings_dataframe(owner_earnings, is_bank)
-        return None
+        if not owner_earnings:
+            print(f"[ERROR] No owner earnings data for {period_type} period. Returning None.")
+            return None
+        df = self._build_owner_earnings_dataframe(owner_earnings, is_bank)
+        if df is None or getattr(df, 'empty', True):
+            print(f"[ERROR] Owner earnings DataFrame for {period_type} period is None or empty.")
+            return None
+        return df
 
     def calculate_alternative_owner_earnings_methods(self):
+        def build_maintenance_capex_runrate(data):
+            # Use the average of the last 10 quarters of CapEx as maintenance CapEx
+            maintenance_capex = self._get_maintenance_capex_run_rate(periods=10)
+            print(f"[DEBUG] Year: {data.get('year', 'N/A')} | Operating Cash Flow: {data.get('operating_cash_flow', 'N/A')} | Maintenance CapEx (10Q avg): {maintenance_capex}")
+            if data['operating_cash_flow'] != 0:
+                value = data['operating_cash_flow'] - maintenance_capex
+                return {
+                    'value': value,
+                    'method': 'Operating Cash Flow - Maintenance CapEx (10Q avg)',
+                    'note': f'Maintenance CapEx assumed as 10-quarter average: {maintenance_capex:,.0f}',
+                    'components': {
+                        'operating_cash_flow': data['operating_cash_flow'],
+                        'maintenance_capex': maintenance_capex
+                    }
+                }
+            return None
         """
         Calculate Owner Earnings using multiple methodologies for comparison.
 
         Returns a dictionary with different calculation methods:
-        1. Traditional Method: Net Income + Depreciation - CapEx - Working Capital Changes
+        1. Buffett Owner Earnings: Net Income + Depreciation + Stock-Based Comp - CapEx - Working Capital Changes
         2. Operating Cash Flow Method: Operating Cash Flow - CapEx
-        3. Free Cash Flow Method: Operating Cash Flow - CapEx (simplified)
+        3. Free Cash Flow Method: Operating Cash Flow - CapEx (same as above, for comparison)
 
         This provides multiple perspectives on the true cash generation of the business.
         """
+
         if not self.owner_earnings_data:
             self.extract_owner_earnings_components()
 
-        print(f"\n[ALTERNATIVE] Calculating Alternative Owner Earnings for {self.company_name}...")
+        print(f"\n[ALTERNATIVE] Calculating Alternative Owner Earnings for {self.meta['company_name']}...")
         print("[INFO] These methods provide different perspectives on cash generation")
 
         def get_all_years(owner_earnings_data):
@@ -991,29 +1142,33 @@ class OwnerEarningsCalculator:
                     all_years.update(component.keys())
             return all_years
 
-        def build_traditional(data, is_insurance_company, is_bank):
+        def build_buffett(data, is_insurance_company, is_bank):
+            # Buffett's definition: Net Income + Depreciation + Stock Comp + CapEx - Working Capital Changes
+            # CapEx is negative for investment (cash outflow), so adding it reduces owner earnings.
             if is_insurance_company or is_bank:
-                value = data['net_income'] + data['depreciation'] - abs(data['capex'])
+                value = data['net_income'] + data['depreciation'] + data['stock_based_comp'] + data['capex']
                 note = (
-                    "Insurance methodology (excludes working capital)"
+                    "Insurance methodology (excludes working capital; CapEx is added as a negative)"
                     if is_insurance_company else
-                    "Banking methodology (excludes working capital)"
+                    "Banking methodology (excludes working capital; CapEx is added as a negative)"
                 )
             else:
                 value = (
                     data['net_income']
                     + data['depreciation']
-                    - abs(data['capex'])
+                    + data['stock_based_comp']
+                    + data['capex']
                     - data['working_capital_change']
                 )
-                note = "Standard methodology"
+                note = "Buffett methodology (includes stock comp and working capital; CapEx is added as a negative)"
             return {
                 'value': value,
-                'method': 'Net Income + Depreciation - CapEx - Working Capital Changes',
+                'method': 'Net Income + Depreciation + Stock Comp + CapEx - Working Capital Changes',
                 'note': note,
                 'components': {
                     'net_income': data['net_income'],
                     'depreciation': data['depreciation'],
+                    'stock_based_comp': data['stock_based_comp'],
                     'capex': data['capex'],
                     'working_capital_change': data['working_capital_change']
                 }
@@ -1021,7 +1176,8 @@ class OwnerEarningsCalculator:
 
         def build_ocf(data):
             if data['operating_cash_flow'] != 0:
-                value = data['operating_cash_flow'] - abs(data['capex'])
+                print(f"[DEBUG] Year: {data.get('year', 'N/A')} | Operating Cash Flow: {data.get('operating_cash_flow', 'N/A')} | CapEx: {data.get('capex', 'N/A')}")
+                value = data['operating_cash_flow'] - (data['capex'])
                 return {
                     'value': value,
                     'method': 'Operating Cash Flow - CapEx',
@@ -1035,7 +1191,8 @@ class OwnerEarningsCalculator:
 
         def build_fcf(data):
             if data['operating_cash_flow'] != 0:
-                value = data['operating_cash_flow'] - abs(data['capex'])
+                print(f"[DEBUG] Year: {data.get('year', 'N/A')} | Operating Cash Flow: {data.get('operating_cash_flow', 'N/A')} | CapEx: {data.get('capex', 'N/A')}")
+                value = data['operating_cash_flow'] - (data['capex'])
                 return {
                     'value': value,
                     'method': 'Free Cash Flow (Operating Cash Flow - CapEx)',
@@ -1053,17 +1210,21 @@ class OwnerEarningsCalculator:
         for year in sorted(all_years, reverse=True):
             try:
                 data = self._gather_components_for_year(year)
+                data['year'] = year  # Add year for debug output
                 is_insurance_company = self._detect_insurance_company()
                 is_bank = self._detect_bank()
                 year_methods = {}
                 self._assemble_owner_earnings_row(data, is_bank=is_bank, is_insurance=is_insurance_company)
-                year_methods['traditional'] = build_traditional(data, is_insurance_company, is_bank)
+                year_methods['buffett_owner_earnings'] = build_buffett(data, is_insurance_company, is_bank)
                 ocf_method = build_ocf(data)
                 if ocf_method:
                     year_methods['operating_cash_flow'] = ocf_method
                 fcf_method = build_fcf(data)
                 if fcf_method:
                     year_methods['free_cash_flow'] = fcf_method
+                maint_method = build_maintenance_capex_runrate(data)
+                if maint_method:
+                    year_methods['maintenance_capex_runrate'] = maint_method
                 alternative_methods[year] = year_methods
             except (KeyError, ValueError, TypeError) as e:
                 print(
@@ -1082,13 +1243,15 @@ class OwnerEarningsCalculator:
 
         def print_methodology():
             print("\n" + "=" * 80)
-            print(f"[ALTERNATIVE] OWNER EARNINGS METHODS COMPARISON - {self.company_name.upper()}")
+            print(f"[ALTERNATIVE] OWNER EARNINGS METHODS COMPARISON - {self.meta['company_name'].upper()}")
             print("=" * 80)
-            print("\n[METHODOLOGY] Three Approaches to Owner Earnings:")
+            print("\n[METHODOLOGY] Alternative Approaches to Owner Earnings:")
             print("1. TRADITIONAL: Net Income + Depreciation - CapEx - Working Capital Changes")
             print("2. OPERATING CASH FLOW: Operating Cash Flow - CapEx")
             print("3. FREE CASH FLOW: Operating Cash Flow - CapEx (alternative perspective)")
-            print("\nWarren Buffett has discussed both approaches depending on the business type.")
+            print("4. MAINTENANCE CAPEX RUN-RATE: Operating Cash Flow - Maintenance CapEx (10-quarter avg)")
+            print("   - Maintenance CapEx is estimated as the average CapEx over the last 10 quarters (run-rate), as a proxy for the capital needed to sustain operations. This is a common practical approach when true maintenance CapEx is not disclosed.")
+            print("\nWarren Buffett and others have discussed both traditional and OCF-based approaches depending on the business type. The maintenance CapEx run-rate method is a modern enhancement for more nuanced analysis.")
 
         def print_comparison(alternative_methods):
             print("\n[COMPARISON] YEAR-BY-YEAR BREAKDOWN:")
@@ -1106,7 +1269,7 @@ class OwnerEarningsCalculator:
 
         def calculate_averages(alternative_methods):
             method_averages = {}
-            for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow']:
+            for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow', 'maintenance_capex_runrate']:
                 values = [
                     year_data[method_name]['value']
                     for year_data in alternative_methods.values()
@@ -1115,14 +1278,7 @@ class OwnerEarningsCalculator:
                 if values:
                     avg_value = sum(values) / len(values)
                     method_averages[method_name] = avg_value
-                    method_desc = next(
-                        (
-                            data[method_name]['method']
-                            for data in alternative_methods.values()
-                            if method_name in data
-                        ),
-                        method_name
-                    )
+                    # method_desc is unused, so removed
                     print(
                         f"{method_name.upper():20s}: ${avg_value:>15,.0f}  "
                         f"(Average of {len(values)} years)"
@@ -1199,7 +1355,7 @@ class OwnerEarningsCalculator:
             return
 
         print("\n" + "=" * 60)
-        print(f"[DATA] OWNER EARNINGS ANALYSIS - {self.company_name.upper()}")
+        print(f"[DATA] OWNER EARNINGS ANALYSIS - {self.meta['company_name'].upper()}")
         print("=" * 60)
 
         print("\n[TIP] Owner Earnings Formula:")

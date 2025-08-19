@@ -93,6 +93,19 @@ def test_alternative_methods():
     except Exception as e:
         print(f"   ❌ Enhanced fair value test failed: {e}")
     
+    # Test 3: Print all period keys for visual confirmation
+    print(f"\n3️⃣ PERIOD KEYS TEST")
+    print("-" * 40)
+    calc = OwnerEarningsCalculator(str(latest_file))
+    calc.preferred_data_type = 'Quarterly'
+    if calc.load_financial_statements_by_type('Quarterly'):
+        owner_earnings = calc.calculate_owner_earnings()
+        if owner_earnings:
+            print(f"Extracted periods: {sorted(owner_earnings.keys(), reverse=True)}")
+            print(f"Number of periods: {len(owner_earnings)}")
+        else:
+            print("   ❌ No quarterly data calculated")
+    
     print(f"\n✅ TESTING COMPLETE!")
     print(f"📝 Check enhanced fair value report for detailed alternative methods analysis")
 

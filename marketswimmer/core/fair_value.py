@@ -956,7 +956,7 @@ class FairValueCalculator:
                     
                     # Calculate averages for each method
                     method_averages = {}
-                    for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow']:
+                    for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow', 'maintenance_capex_runrate']:
                         values = []
                         for year_data in alternative_methods.values():
                             if method_name in year_data:
@@ -983,6 +983,9 @@ class FairValueCalculator:
                     f.write("3. Free Cash Flow Method: Operating Cash Flow - CapEx\n")
                     f.write("   - Standard financial analysis approach\n")
                     f.write("   - Widely used by analysts and investors\n\n")
+                    f.write("4. Maintenance CapEx Run-Rate: Operating Cash Flow - Maintenance CapEx (10-quarter average)\n")
+                    f.write("   - Maintenance CapEx is estimated as the average CapEx over the last 10 quarters, as a proxy for the capital needed to sustain operations.\n")
+                    f.write("   - This method is useful when true maintenance CapEx is not disclosed, providing a practical run-rate estimate.\n\n")
                     
                     # Show differences
                     if 'traditional' in method_averages and 'operating_cash_flow' in method_averages:
