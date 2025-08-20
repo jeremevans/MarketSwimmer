@@ -131,141 +131,185 @@ class FairValueCalculator:
         recent_data = self.owner_earnings_data.head(years)
         valid_earnings = recent_data['Owner Earnings'].dropna()
         
-        if len(valid_earnings) < 3:
-            print(f"[ERROR] Insufficient data: only {len(valid_earnings)} valid periods")
-            return None
-        
-        average_earnings = valid_earnings.mean()
-        
-        print(f"\n[ANALYSIS] Owner Earnings Analysis ({len(valid_earnings)} periods):")
-        print(f"   Average: ${average_earnings:,.0f}")
-        print(f"   Median:  ${valid_earnings.median():,.0f}")
-        print(f"   Min:     ${valid_earnings.min():,.0f}")
-        print(f"   Max:     ${valid_earnings.max():,.0f}")
-        print(f"   Std Dev: ${valid_earnings.std():,.0f}")
-        
-        # Show the data used in calculation
-        print(f"\n[DATA] Periods used in average:")
-        for _, row in recent_data.iterrows():
-            period = row['Period']
-            earnings = row['Owner Earnings']
-            if pd.notna(earnings):
-                print(f"   {period}: ${earnings:,.0f}")
-        
-        return average_earnings
-    
-    def extract_balance_sheet_data(self, ticker: str) -> Dict[str, float]:
         """
-        Automatically extract balance sheet data from downloaded XLSX files.
+        Save comprehensive valuation report to file.
         
         Args:
-            ticker: Stock ticker symbol
-            
-        Returns:
-            dict: Balance sheet data with keys 'cash', 'debt', 'shares'
+            valuation_results: Base case valuation results
+            scenario_df: Scenario analysis DataFrame
+            output_file: Output file path
         """
-        print(f"[DEBUG] Starting extract_balance_sheet_data for ticker: {ticker}")
-        
-        from pathlib import Path
-        import pandas as pd
-        
-        balance_sheet_data = {
-            'cash_and_equivalents': 0,
-            'short_term_investments': 0,
-            'total_debt': 0,
-            'preferred_stock': 0,
-            'preferred_shares': 0,
-            'shares_outstanding': 0,
-            'market_cap': 0
-        }
-        
         try:
-            # Look for downloaded XLSX files for this ticker
-            downloaded_files = Path("downloaded_files")
-            print(f"[DEBUG] Current working directory: {Path.cwd()}")
-            print(f"[DEBUG] Looking for downloaded_files at: {downloaded_files.absolute()}")
-            if not downloaded_files.exists():
-                print(f"[WARNING] No downloaded_files directory found")
-                return balance_sheet_data
-            
-            # Find most recent file for this ticker
-            # Normalize ticker by replacing dots with underscores (e.g., BRK.B -> brk_b)
-            normalized_ticker = ticker.lower().replace('.', '_')
-            print(f"[DEBUG] Normalized ticker: {normalized_ticker}")
-            ticker_files = list(downloaded_files.glob(f"*{normalized_ticker}*.xlsx"))
-            print(f"[DEBUG] Found {len(ticker_files)} files: {ticker_files}")
-            if not ticker_files:
-                print(f"[WARNING] No XLSX files found for ticker {ticker}")
-                return balance_sheet_data
-            
-            # Use most recent file
-            xlsx_file = sorted(ticker_files, key=lambda x: x.stat().st_mtime)[-1]
-            print(f"[DATA] Extracting balance sheet data from: {xlsx_file.name}")
-            
-            # Create ExcelFile object to access all sheet names
-            xl = pd.ExcelFile(xlsx_file)
-            
-            # Load balance sheet data
-            try:
-                # Try to load the balance sheet
-                balance_sheet = pd.read_excel(xlsx_file, sheet_name='Balance Sheet, A')
-                print(f"[OK] Loaded balance sheet with shape: {balance_sheet.shape}")
-                
-                # Extract cash and cash equivalents
-                cash_terms = [
-                    'cash and cash equivalents', 'cash & cash equivalents', 
-                    'cash and short term investments', 'total cash'
-                ]
-                cash_value = self._extract_financial_item_from_df(balance_sheet, cash_terms)
-                if cash_value:
-                    balance_sheet_data['cash_and_equivalents'] = cash_value
-                    print(f"[CASH] Found cash and equivalents: ${cash_value:,.0f}")
-                
-                # Extract short-term investments
-                investment_terms = [
-                    'short term investments', 'short-term investments',
-                    'marketable securities', 'current investments'
-                ]
-                investment_value = self._extract_financial_item_from_df(balance_sheet, investment_terms)
-                if investment_value:
-                    balance_sheet_data['short_term_investments'] = investment_value
-                    print(f"[INVESTMENTS] Found short-term investments: ${investment_value:,.0f}")
-                
-                # Extract total debt
-                debt_terms = [
-                    'total debt', 'long term debt (total)', 'long term debt',
-                    'total borrowings', 'debt total'
-                ]
-                debt_value = self._extract_financial_item_from_df(balance_sheet, debt_terms)
-                if debt_value:
-                    balance_sheet_data['total_debt'] = debt_value
-                    print(f"[DEBT] Found total debt: ${debt_value:,.0f}")
-                
-                # Extract preferred stock
-                preferred_terms = [
-                    'preferred stock (total)', 'preferred stock', 'preferred shares',
-                    'preferred equity', 'class b shares'
-                ]
-                preferred_value = self._extract_financial_item_from_df(balance_sheet, preferred_terms)
-                if preferred_value:
-                    balance_sheet_data['preferred_stock'] = preferred_value
-                    print(f"[PREFERRED] Found preferred stock: ${preferred_value:,.0f}")
-                
-                # Extract preferred shares count
-                preferred_shares_terms = [
-                    'shares (preferred)', 'preferred shares outstanding', 'preferred shares',
-                    'class b shares outstanding'
-                ]
-                preferred_shares_value = self._extract_financial_item_from_df(balance_sheet, preferred_shares_terms)
-                if preferred_shares_value:
-                    balance_sheet_data['preferred_shares'] = preferred_shares_value
-                    print(f"[PREFERRED] Found preferred shares: {preferred_shares_value:,.0f}")
-                
-            except Exception as e:
-                print(f"[WARNING] Could not load balance sheet: {e}")
-            
-            # Try to extract shares outstanding from multiple possible sheets
-            try:
+            # Detect insurance/bank tickers
+            is_insurance = ticker.strip().lower() in ["lnc", "brk.b", "brk.a", "pru", "met", "all", "hig", "aig", "afg", "cna", "l", "unm", "gl", "ajg", "pfg", "cno", "sig", "ath", "voya", "lfg", "bro", "trv", "wrb", "acgl", "mkln", "kmpr", "argo", "rli", "faft", "mcsy", "hmn", "ufcs", "nghc", "mbi", "esnt", "mtg", "amhc", "amhc.u", "amhc.ws"]
+            with open(output_file, 'w') as f:
+                f.write(f"MARKETSWIMMER ENHANCED FAIR VALUE ANALYSIS - {ticker.upper()}\n")
+                f.write("=" * 50 + "\n\n")
+                # Alternative Owner Earnings Methods section
+                if alternative_methods and not is_insurance:
+                    f.write("ALTERNATIVE OWNER EARNINGS METHODS:\n")
+                    f.write("=" * 50 + "\n")
+                    # Calculate averages for each method
+                    method_averages = {}
+                    for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow', 'maintenance_capex_runrate']:
+                        values = []
+                        for year_data in alternative_methods.values():
+                            if method_name in year_data:
+                                values.append(year_data[method_name]['value'])
+                        if values:
+                            avg_value = sum(values) / len(values)
+                            method_averages[method_name] = avg_value
+                    f.write("\nMETHOD COMPARISON (10-Year Averages):\n")
+                    for method_name, avg_value in method_averages.items():
+                        method_display = method_name.replace('_', ' ').title()
+                        f.write(f"{method_display:25s}: ${avg_value:>15,.0f}\n")
+                    # Show methodology explanation
+                    f.write("\nMETHODOLOGY EXPLANATION:\n")
+                    f.write("1. Traditional Method: Net Income + Depreciation - CapEx - Working Capital Changes\n")
+                    f.write("   - Warren Buffett's original formula\n")
+                    f.write("   - Best for stable businesses with predictable working capital\n\n")
+                    f.write("2. Operating Cash Flow Method: Operating Cash Flow - CapEx\n")
+                    f.write("   - Alternative approach discussed by Buffett\n")
+                    f.write("   - Uses actual cash flow from operations\n")
+                    f.write("   - May be more accurate for businesses with volatile working capital\n\n")
+                    f.write("3. Free Cash Flow Method: Operating Cash Flow - CapEx\n")
+                    f.write("   - Standard financial analysis approach\n")
+                    f.write("   - Widely used by analysts and investors\n\n")
+                    f.write("4. Maintenance CapEx Run-Rate: Operating Cash Flow - Maintenance CapEx (10-quarter average)\n")
+                    f.write("   - Maintenance CapEx is estimated as the average CapEx over the last 10 quarters, as a proxy for the capital needed to sustain operations.\n")
+                    f.write("   - This method is useful when true maintenance CapEx is not disclosed, providing a practical run-rate estimate.\n\n")
+                    # Show differences
+                    if 'traditional' in method_averages and 'operating_cash_flow' in method_averages:
+                        trad_avg = method_averages['traditional']
+                        ocf_avg = method_averages['operating_cash_flow']
+                        if trad_avg != 0:
+                            diff_pct = ((ocf_avg - trad_avg) / trad_avg) * 100
+                            f.write(f"Operating Cash Flow vs Traditional: {diff_pct:+.1f}% difference\n")
+                            if abs(diff_pct) > 20:
+                                f.write("Large difference suggests reviewing working capital treatment\n")
+                            elif abs(diff_pct) < 5:
+                                f.write("Methods are very consistent\n")
+                    f.write("\n")
+                    # Alternative valuations if available
+                    if alternative_valuations:
+                        f.write("FAIR VALUE USING ALTERNATIVE METHODS:\n")
+                        primary_fv = valuation_results.get('fair_value_per_share', 0)
+                        f.write(f"Traditional Method Fair Value: ${primary_fv:.2f} per share\n")
+                        for method_name, results in alternative_valuations.items():
+                            method_display = method_name.replace('_', ' ').title()
+                            alt_fv = results.get('fair_value_per_share', 0)
+                            f.write(f"{method_display} Fair Value: ${alt_fv:.2f} per share\n")
+                            if primary_fv > 0:
+                                diff_pct = ((alt_fv - primary_fv) / primary_fv) * 100
+                                f.write(f"   Difference from Traditional: {diff_pct:+.1f}%\n")
+                        f.write("\n")
+                elif is_insurance:
+                    f.write("ALTERNATIVE OWNER EARNINGS METHODS:\n")
+                    f.write("=" * 50 + "\n")
+                    f.write("[WARNING] OCF-based and FCF-based fair value are suppressed for insurance/bank tickers due to unreliable cash flow metrics. Only the traditional method is shown.\n\n")
+                # ...existing code...
+                # ...rest of file writing logic...
+                # (from previous code, unchanged)
+                for config in scenarios:
+                    # Recalculate for detailed breakdown
+                    adjusted_earnings = (valuation_results.get('average_owner_earnings', 0) or 0) * (1 + config['growth'])
+                    perpetuity_value = adjusted_earnings / (config['discount'] - config['growth'])
+                    cash_investments = valuation_results.get('cash_and_investments', 0)
+                    debt = valuation_results.get('total_debt', 0)
+                    preferred = valuation_results.get('preferred_stock', 0)
+                    equity_value = perpetuity_value + cash_investments - debt - preferred
+                    f.write(f"{config['name'].upper()} SCENARIO ({config['growth']:.1%} Growth, {config['discount']:.1%} Discount):\n")
+                    f.write(f"Base Owner Earnings: ${(valuation_results.get('average_owner_earnings', 0) or 0):,.0f}\n")
+                    f.write(f"Next Year Owner Earnings: {(adjusted_earnings or 0):,.0f}\n")
+                    f.write(f"Perpetuity Value: {(perpetuity_value or 0):,.0f}\n")
+                    f.write(f"Plus: Cash & Investments: +{(cash_investments or 0):,.0f}\n")
+                    f.write(f"Less: Total Debt: -{(debt or 0):,.0f}\n")
+                    if preferred and preferred > 0:
+                        f.write(f"Less: Preferred Stock: -{(preferred or 0):,.0f}\n")
+                    f.write(f"Final Equity Value: {(equity_value or 0):,.0f}\n")
+                    shares_out = valuation_results.get('shares_outstanding', 0) or 0
+                    if shares_out:
+                        per_share = (equity_value or 0) / shares_out
+                        f.write(f"Fair Value per Share: ${(per_share or 0):.2f}\n")
+                    f.write("\n")
+                # Methodology notes
+                f.write("METHODOLOGY:\n")
+                f.write("1. Calculate 10-year average of Owner Earnings\n")
+                f.write("2. Apply growing perpetuity formula with discount rate\n")
+                f.write("3. Add cash and investments\n")
+                f.write("4. Subtract debt and preferred stock\n")
+                f.write("5. Calculate per-share fair value\n\n")
+                f.write("NOTES:\n")
+                f.write("- Preferred stock treated as debt-like obligation\n")
+                f.write("- Insurance company methodology excludes working capital changes\n")
+                f.write("- Balance sheet data from most recent quarter\n")
+                print(f"\n[SAVE] Enhanced valuation report saved to: {output_file}")
+        except Exception as e:
+            print(f"[ERROR] Failed to save report: {e}")
+
+
+        try:
+            print(f"[DEBUG] Available balance sheet sheets: {xl.sheet_names}")
+            print(f"[DEBUG] Balance sheet columns: {list(balance_sheet.columns) if balance_sheet is not None else 'None'}")
+
+            cash_terms = [
+                'cash and cash equivalents', 'cash & cash equivalents', 
+                'cash and short term investments', 'total cash'
+            ]
+            cash_value = self._extract_financial_item_from_df(balance_sheet, cash_terms)
+            print(f"[DEBUG] Extracted cash_and_equivalents: {cash_value}")
+            if cash_value:
+                balance_sheet_data['cash_and_equivalents'] = cash_value
+                print(f"[CASH] Found cash and equivalents: ${cash_value:,.0f}")
+
+            # Extract short-term investments
+            investment_terms = [
+                'short term investments', 'short-term investments',
+                'marketable securities', 'current investments'
+            ]
+            investment_value = self._extract_financial_item_from_df(balance_sheet, investment_terms)
+            print(f"[DEBUG] Extracted short_term_investments: {investment_value}")
+            if investment_value:
+                balance_sheet_data['short_term_investments'] = investment_value
+                print(f"[INVESTMENTS] Found short-term investments: ${investment_value:,.0f}")
+
+            # Extract total debt
+            debt_terms = [
+                'total debt', 'long term debt (total)', 'long term debt',
+                'total borrowings', 'debt total'
+            ]
+            debt_value = self._extract_financial_item_from_df(balance_sheet, debt_terms)
+            print(f"[DEBUG] Extracted total_debt: {debt_value}")
+            if debt_value:
+                balance_sheet_data['total_debt'] = debt_value
+                print(f"[DEBT] Found total debt: ${debt_value:,.0f}")
+
+            # Extract preferred stock
+            preferred_terms = [
+                'Preferred Stock (Total)', 'preferred stock (total)', 'preferred stock', 'preferred shares',
+                'preferred equity', 'class b shares'
+            ]
+            preferred_value = self._extract_financial_item_from_df(balance_sheet, preferred_terms)
+            print(f"[DEBUG] Extracted preferred_stock: {preferred_value}")
+            if preferred_value:
+                balance_sheet_data['preferred_stock'] = preferred_value
+                print(f"[PREFERRED] Found preferred stock: ${preferred_value:,.0f}")
+
+            # Extract preferred shares count
+            preferred_shares_terms = [
+                'shares (preferred)', 'preferred shares outstanding', 'preferred shares',
+                'class b shares outstanding'
+            ]
+            preferred_shares_value = self._extract_financial_item_from_df(balance_sheet, preferred_shares_terms)
+            print(f"[DEBUG] Extracted preferred_shares: {preferred_shares_value}")
+            if preferred_shares_value:
+                balance_sheet_data['preferred_shares'] = preferred_shares_value
+                print(f"[PREFERRED] Found preferred shares: {preferred_shares_value:,.0f}")
+        except Exception as e:
+            print(f"[WARNING] Could not load balance sheet: {e}")
+
+        # Try to extract shares outstanding from multiple possible sheets
+        try:
                 shares_outstanding_found = False
                 
                 # FIRST try Balance Sheet - this has actual shares outstanding (not weighted averages)
@@ -354,8 +398,8 @@ class FairValueCalculator:
                                 shares_outstanding_found = True
                                 break
                 
-            except Exception as e:
-                print(f"[WARNING] Could not load metrics sheet: {e}")
+        except Exception as e:
+            print(f"[WARNING] Could not load metrics sheet: {e}")
             
             # Calculate net cash position
             net_cash = (balance_sheet_data['cash_and_equivalents'] + 
@@ -378,7 +422,7 @@ class FairValueCalculator:
                 print(f"   Market Cap: ${balance_sheet_data['market_cap']:,.0f}")
             
             return balance_sheet_data
-            
+
         except Exception as e:
             print(f"[ERROR] Failed to extract balance sheet data: {e}")
             return balance_sheet_data
@@ -422,32 +466,105 @@ class FairValueCalculator:
         return None
 
     def get_balance_sheet_adjustments(self, balance_sheet_file: Optional[str] = None) -> Dict[str, float]:
+        # Print every cell containing 'share' or 'outstanding' (case-insensitive) in every sheet, with value in next column
+        print("[FALLBACK][SCAN] Starting full scan for 'share' or 'outstanding' in all sheets...")
+        if balance_sheet_file and Path(balance_sheet_file).exists():
+            try:
+                import pandas as pd
+                xl = pd.ExcelFile(balance_sheet_file)
+                for sheet in xl.sheet_names:
+                    print(f"[FALLBACK][SCAN] --- Sheet: {sheet} ---")
+                    df = xl.parse(sheet)
+                    print(f"[FALLBACK][SCAN] First 10 rows of '{sheet}':\n{df.head(10)}\n")
+                    found_in_sheet = False
+                    for row_idx, row in df.iterrows():
+                        for col_idx, col in enumerate(df.columns):
+                            cell = str(row[col]).lower() if pd.notnull(row[col]) else ''
+                            if 'share' in cell or 'outstanding' in cell:
+                                print(f"[FALLBACK][SCAN] Sheet '{sheet}' Row {row_idx+1} Col '{col}': {row[col]}")
+                                # Print value in next column if it exists
+                                if col_idx+1 < len(df.columns):
+                                    next_col = df.columns[col_idx+1]
+                                    print(f"[FALLBACK][SCAN] Value next to '{row[col]}' in col '{next_col}': {row[next_col]}")
+                                found_in_sheet = True
+                    if not found_in_sheet:
+                        print(f"[FALLBACK][SCAN] No 'share' or 'outstanding' found in sheet '{sheet}'.")
+                print("[FALLBACK][SCAN] Finished full scan for 'share' or 'outstanding' in all sheets.")
+            except Exception as e:
+                print(f"[FALLBACK][SCAN] Error during cell scan: {e}")
+        else:
+            print("[FALLBACK][SCAN] No balance sheet file found or file does not exist.")
         """
-        Extract balance sheet items for fair value adjustments.
-        
-        Args:
-            balance_sheet_file: Optional path to balance sheet data
-            
-        Returns:
-            dict: Balance sheet adjustments with keys like 'cash', 'investments', 'debt'
+        Extract balance sheet items for fair value adjustments (fallback method).
+        Prints diagnostics and robustly searches for shares outstanding in all cells.
         """
+        import pandas as pd
+        print("[FALLBACK] get_balance_sheet_adjustments called!")
         adjustments = {
             'cash_and_equivalents': 0,
             'short_term_investments': 0,
             'equity_investments': 0,
             'total_debt': 0,
-            'net_adjustments': 0
+            'net_adjustments': 0,
+            'shares_outstanding': 0
         }
-        
         if balance_sheet_file and Path(balance_sheet_file).exists():
             try:
-                # Implementation would parse balance sheet data
-                # For now, return placeholder structure
-                print(f"[INFO] Balance sheet analysis not yet implemented")
-                print(f"[TIP] Manually input cash, investments, and debt values")
+                print(f"[FALLBACK] Attempting to load Excel file: {balance_sheet_file}")
+                xl = pd.ExcelFile(balance_sheet_file)
+                print(f"[FALLBACK] Sheets in {balance_sheet_file}: {xl.sheet_names}")
+                for sheet in xl.sheet_names:
+                    print(f"[FALLBACK] Reading sheet: {sheet}")
+                    df = xl.parse(sheet)
+                    print(f"[FALLBACK] Columns in {sheet}: {df.columns.tolist()}")
+                    print(f"[FALLBACK] First 5 rows of sheet '{sheet}':\n{df.head()}\n")
+                # Now, try to find shares outstanding in any sheet
+                shares_labels = [
+                    'shares outstanding', 'common shares outstanding', 'basic shares outstanding',
+                    'weighted average shares outstanding', 'weighted avg shares outstanding',
+                    'shares', 'shares (basic)', 'shares (diluted)', 'common shares',
+                    'weighted average shares', 'weighted avg shares',
+                    'total shares outstanding', 'ending shares outstanding', 'diluted shares outstanding',
+                    'shares used in computation', 'shares used in calculation', 'shares used in computing',
+                    'shares issued', 'number of shares', 'number of shares outstanding',
+                    'shares o/s', 'shares os', 'shares-outstanding', 'shares_outstanding',
+                    'shares - basic', 'shares - diluted', 'shares outstanding (basic)', 'shares outstanding (diluted)'
+                ]
+                found = False
+                for sheet in xl.sheet_names:
+                    print(f"[FALLBACK] Searching for shares outstanding in sheet: {sheet}")
+                    df = xl.parse(sheet)
+                    for row_idx, row in df.iterrows():
+                        for col in df.columns:
+                            cell = str(row[col]).lower() if pd.notnull(row[col]) else ''
+                            for label in shares_labels:
+                                if label in cell:
+                                    print(f"[FALLBACK] Found label '{label}' in row {row_idx}, col '{col}' (cell value: {row[col]})")
+                                    # Try to extract the value from the next column or same row
+                                    for c2 in df.columns:
+                                        if c2 != col:
+                                            val = row[c2]
+                                            try:
+                                                val_f = float(str(val).replace(',', '').replace('$', '').strip())
+                                                adjustments['shares_outstanding'] = val_f
+                                                print(f"[FALLBACK] Extracted shares_outstanding: {val_f} (label: '{label}', row: {row_idx}, col: '{c2}', sheet: '{sheet}')")
+                                                found = True
+                                                break
+                                            except Exception as e:
+                                                print(f"[FALLBACK] Could not parse shares_outstanding value: {val} | {e}")
+                                    if found:
+                                        break
+                            if found:
+                                break
+                        if found:
+                            break
+                    if found:
+                        break
+                if not found:
+                    print("[FALLBACK] No shares outstanding found in any cell of any sheet (fallback method).")
             except Exception as e:
-                print(f"[WARNING] Could not load balance sheet data: {e}")
-        
+                print(f"[FALLBACK] Could not load balance sheet data: {e}")
+        print(f"[FALLBACK] Final adjustments dict: {adjustments}")
         return adjustments
     
     def enhanced_fair_value_analysis(self,
@@ -485,6 +602,7 @@ class FairValueCalculator:
         
         # Try to get alternative methods if available
         alternative_methods = None
+        is_insurance = ticker.strip().lower() in ["lnc", "brk.b", "brk.a", "pru", "met", "all", "hig", "aig", "afg", "cna", "l", "unm", "gl", "ajg", "pfg", "cno", "sig", "ath", "voya", "lfg", "bro", "trv", "wrb", "acgl", "mkln", "kmpr", "argo", "rli", "faft", "mcsy", "hmn", "ufcs", "nghc", "mbi", "esnt", "mtg", "amhc", "amhc.u", "amhc.ws"]
         try:
             # Load the calculator to get alternative methods
             from .owner_earnings import OwnerEarningsCalculator
@@ -498,27 +616,23 @@ class FairValueCalculator:
             print(f"[INFO] Alternative methods not available: {e}")
         
         # Display alternative methods if available
+        method_averages = {}
         if alternative_methods:
             print(f"\n[METHODS] ALTERNATIVE OWNER EARNINGS APPROACHES:")
             print("=" * 60)
-            
             # Calculate averages for each method
-            method_averages = {}
             for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow']:
                 values = []
                 for year_data in alternative_methods.values():
                     if method_name in year_data:
                         values.append(year_data[method_name]['value'])
-                
                 if values:
                     avg_value = sum(values) / len(values)
                     method_averages[method_name] = avg_value
-            
             # Show each method
             for method_name, avg_value in method_averages.items():
                 method_display = method_name.replace('_', ' ').title()
                 print(f"{method_display:25s}: ${avg_value:>15,.0f} (10-year average)")
-            
             # Show differences
             if 'traditional' in method_averages and 'operating_cash_flow' in method_averages:
                 trad_avg = method_averages['traditional']
@@ -526,19 +640,23 @@ class FairValueCalculator:
                 if trad_avg != 0:
                     diff_pct = ((ocf_avg - trad_avg) / abs(trad_avg)) * 100
                     print(f"\nOperating Cash Flow vs Traditional: {diff_pct:+.1f}% difference")
+            # Add insurance warning if applicable
+            if is_insurance:
+                print("\n[WARNING] OCF-based fair value is suppressed for insurance companies due to unreliable cash flow metrics. Use only the traditional method.")
         
         # Extract all balance sheet data with preferred stock detection
-        balance_data = self.extract_balance_sheet_data(ticker)
+        # Find the latest Excel file for the ticker
+        latest_file = self._find_latest_ticker_file(ticker)
+        balance_data = self.get_balance_sheet_adjustments(latest_file)
         
         # Calculate fair value using traditional method (primary)
         valuation_results = self.calculate_fair_value_from_ticker(ticker, preferred_stock=balance_data.get('preferred_stock', 0))
         
         # If alternative methods available, calculate fair value using OCF method too
         alternative_valuations = {}
-        if alternative_methods and 'operating_cash_flow' in method_averages:
+        if alternative_methods and 'operating_cash_flow' in method_averages and not is_insurance:
             print(f"\n[ALTERNATIVE] Fair Value Using Operating Cash Flow Method:")
             print("-" * 50)
-            
             ocf_results = self.calculate_fair_value(
                 average_owner_earnings=method_averages['operating_cash_flow'],
                 cash_and_investments=balance_data.get('cash_and_equivalents', 0) + balance_data.get('short_term_investments', 0),
@@ -546,10 +664,54 @@ class FairValueCalculator:
                 preferred_stock=balance_data.get('preferred_stock', 0),
                 shares_outstanding=balance_data.get('shares_outstanding') if balance_data.get('shares_outstanding', 0) > 0 else None
             )
-            
+            # Diagnostic printout for OCF method
+            print("\n[DEBUG] OCF METHOD INPUTS:")
+            print(f"  OCF 10yr Avg: ${method_averages['operating_cash_flow']:,.0f}")
+            print(f"  Cash+Investments: ${balance_data.get('cash_and_equivalents', 0) + balance_data.get('short_term_investments', 0):,.0f}")
+            print(f"  Total Debt: ${balance_data.get('total_debt', 0):,.0f}")
+            print(f"  Preferred Stock: ${balance_data.get('preferred_stock', 0):,.0f}")
+            print(f"  Shares Outstanding: {balance_data.get('shares_outstanding', 0):,.0f}")
+            print(f"  OCF Fair Value per Share: ${ocf_results.get('fair_value_per_share', 0):,.2f}")
+            print(f"  OCF Equity Value: ${ocf_results.get('equity_value', 0):,.0f}")
+            print(f"  OCF Perpetuity Value: ${ocf_results.get('perpetuity_value', 0):,.0f}")
             alternative_valuations['operating_cash_flow'] = ocf_results
             print(f"OCF-Based Fair Value per Share: ${ocf_results.get('fair_value_per_share', 0):,.2f}")
+        elif is_insurance:
+            print("\n[INFO] OCF-based fair value calculation is suppressed for insurance tickers. Only the traditional method is shown.")
         
+        # Diagnostic printout for Traditional method
+        def safe_num(val):
+            try:
+                if val is None or val == '' or (isinstance(val, float) and (val != val)):
+                    return 0
+                return val
+            except Exception:
+                return 0
+
+        # Force all key values to be numbers (0 if missing/None)
+        valuation_results['average_owner_earnings'] = safe_num(valuation_results.get('average_owner_earnings'))
+        valuation_results['cash_and_investments'] = safe_num(valuation_results.get('cash_and_investments'))
+        valuation_results['total_debt'] = safe_num(valuation_results.get('total_debt'))
+        valuation_results['preferred_stock'] = safe_num(valuation_results.get('preferred_stock'))
+        valuation_results['shares_outstanding'] = safe_num(valuation_results.get('shares_outstanding'))
+        valuation_results['fair_value_per_share'] = safe_num(valuation_results.get('fair_value_per_share'))
+        valuation_results['equity_value'] = safe_num(valuation_results.get('equity_value'))
+        valuation_results['perpetuity_value'] = safe_num(valuation_results.get('perpetuity_value'))
+
+        print("\n[DEBUG] TRADITIONAL METHOD INPUTS:")
+        print(f"  Traditional 10yr Avg: ${valuation_results['average_owner_earnings']:,.0f}")
+        print(f"  Cash+Investments: ${valuation_results['cash_and_investments']:,.0f}")
+        print(f"  Total Debt: ${valuation_results['total_debt']:,.0f}")
+        print(f"  Preferred Stock: ${valuation_results['preferred_stock']:,.0f}")
+        print(f"  Shares Outstanding: {valuation_results['shares_outstanding']:,.0f}")
+        print(f"  Traditional Fair Value per Share: ${valuation_results['fair_value_per_share']:,.2f}")
+        print(f"  Traditional Equity Value: ${valuation_results['equity_value']:,.0f}")
+        print(f"  Traditional Perpetuity Value: ${valuation_results['perpetuity_value']:,.0f}")
+
+        # Print all raw values for debugging
+        print("[DEBUG] Raw valuation_results dict:", valuation_results)
+        print("[DEBUG] Raw balance_data dict:", balance_data)
+
         # Create enhanced scenario analysis
         scenario_df = self.create_scenario_analysis(
             valuation_results['average_owner_earnings'],
@@ -566,14 +728,14 @@ class FairValueCalculator:
         print(f"Total Debt: ${balance_data.get('total_debt', 0):,.0f}")
         
         if balance_data.get('preferred_stock', 0) > 0:
-            print(f"Preferred Stock: ${balance_data['preferred_stock']:,.0f}")
+            print(f"Preferred Stock: ${balance_data.get('preferred_stock', 0):,.0f}")
             if balance_data.get('preferred_shares', 0) > 0:
-                per_share_pref = balance_data['preferred_stock'] / balance_data['preferred_shares']
+                per_share_pref = balance_data.get('preferred_stock', 0) / balance_data.get('preferred_shares', 0)
                 print(f"Preferred Shares: {balance_data['preferred_shares']:,.0f} (${per_share_pref:,.0f} per share)")
                 print(f"[NOTE] Preferred shares treated as debt-like obligation")
         
         if balance_data.get('shares_outstanding', 0) > 0:
-            print(f"Common Shares Outstanding: {balance_data['shares_outstanding']:,.0f}")
+            print(f"Common Shares Outstanding: {balance_data.get('shares_outstanding', 0):,.0f}")
         
         print(f"\n[VALUATION] Base Case Fair Value")
         print("=" * 50)
@@ -650,15 +812,16 @@ class FairValueCalculator:
         print(f"[EARNINGS] Using {years_to_use}-year average Owner Earnings: ${avg_owner_earnings:,.0f}")
         
         # Extract balance sheet data
-        balance_data = self.extract_balance_sheet_data(ticker)
+        latest_file = self._find_latest_ticker_file(ticker)
+        balance_data = self.get_balance_sheet_adjustments(latest_file)
         
         # Calculate fair value using the core method
         results = self.calculate_fair_value(
             average_owner_earnings=avg_owner_earnings,
             cash_and_investments=balance_data['cash_and_equivalents'] + balance_data['short_term_investments'],
             total_debt=balance_data['total_debt'],
-            preferred_stock=balance_data['preferred_stock'] + preferred_stock,
-            shares_outstanding=balance_data['shares_outstanding'] if balance_data['shares_outstanding'] > 0 else None
+            preferred_stock=balance_data.get('preferred_stock', 0) + preferred_stock,
+            shares_outstanding=balance_data.get('shares_outstanding', 0) if balance_data.get('shares_outstanding', 0) > 0 else None
         )
         
         # Add original data for reference
@@ -666,43 +829,38 @@ class FairValueCalculator:
             'years_used': years_to_use,
             'cash_and_investments': balance_data['cash_and_equivalents'] + balance_data['short_term_investments'],
             'total_debt': balance_data['total_debt'],
-            'preferred_stock': balance_data['preferred_stock'] + preferred_stock,
-            'shares_outstanding': balance_data['shares_outstanding'] if balance_data['shares_outstanding'] > 0 else None
+            'preferred_stock': balance_data.get('preferred_stock', 0) + preferred_stock,
+            'shares_outstanding': balance_data.get('shares_outstanding', 0) if balance_data.get('shares_outstanding', 0) > 0 else None
         })
         
         return results
     
     def load_owner_earnings_data(self, ticker: str, period: str = 'annual') -> pd.DataFrame:
         """
-        Load owner earnings data for a ticker.
-        
+        Load owner earnings data for a ticker using the new naming convention.
         Args:
             ticker: Stock ticker symbol
             period: 'annual' or 'quarterly'
-            
         Returns:
             DataFrame: Owner earnings data with Year and Owner Earnings columns
         """
-        clean_ticker = ticker.replace('.', '_').lower()
-        
-        # Try different possible paths (handle running from different directories)
+        from pathlib import Path
+        ticker_upper = ticker.upper().replace('.', '_')
+        # New naming convention: {TICKER}_owner_earnings_annual.csv
         possible_paths = [
-            Path(f"data/owner_earnings_{period}_{clean_ticker}.csv"),  # From project root
-            Path(f"../data/owner_earnings_{period}_{clean_ticker}.csv"),  # From marketswimmer/ subdir
+            Path(f"data/{ticker_upper}_owner_earnings_{period}.csv"),
+            Path(f"../data/{ticker_upper}_owner_earnings_{period}.csv"),
         ]
-        
         data_file = None
         for path in possible_paths:
             if path.exists():
                 data_file = path
                 break
-        
         if not data_file:
             print(f"[WARNING] No {period} owner earnings data found. Tried:")
             for path in possible_paths:
                 print(f"  - {path}")
             return pd.DataFrame()
-        
         try:
             df = pd.read_csv(data_file)
             print(f"[DATA] Loaded {period} owner earnings data: {len(df)} records from {data_file}")
@@ -733,13 +891,14 @@ class FairValueCalculator:
             dict: Valuation components and final fair value
         """
         print(f"\n[AUTO] Extracting balance sheet data for {ticker.upper()}...")
-        balance_data = self.extract_balance_sheet_data(ticker)
+        latest_file = self._find_latest_ticker_file(ticker)
+        balance_data = self.get_balance_sheet_adjustments(latest_file)
         
         # Calculate total cash and investments
         total_cash = balance_data['cash_and_equivalents'] + balance_data['short_term_investments']
         total_debt = balance_data['total_debt']
-        preferred_stock = balance_data['preferred_stock']
-        shares_outstanding = balance_data['shares_outstanding'] if balance_data['shares_outstanding'] > 0 else None
+        preferred_stock = balance_data.get('preferred_stock', 0)
+        shares_outstanding = balance_data.get('shares_outstanding', 0) if balance_data.get('shares_outstanding', 0) > 0 else None
         
         print(f"[AUTO] Using extracted data:")
         print(f"   Total Cash & Investments: ${total_cash:,.0f}")
@@ -939,84 +1098,76 @@ class FairValueCalculator:
             valuation_results: Base case valuation results
             scenario_df: Scenario analysis DataFrame
             output_file: Output file path
-            ticker: Stock ticker symbol
-            balance_data: Balance sheet data dictionary
-            alternative_methods: Alternative Owner Earnings calculation methods
-            alternative_valuations: Valuations using alternative methods
         """
         try:
-            with open(output_file, 'w') as f:
-                f.write(f"MARKETSWIMMER ENHANCED FAIR VALUE ANALYSIS - {ticker.upper()}\n")
-                f.write("=" * 50 + "\n\n")
-                
-                # Alternative Owner Earnings Methods section
-                if alternative_methods:
-                    f.write("ALTERNATIVE OWNER EARNINGS METHODS:\n")
-                    f.write("=" * 50 + "\n")
-                    
-                    # Calculate averages for each method
-                    method_averages = {}
-                    for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow', 'maintenance_capex_runrate']:
-                        values = []
-                        for year_data in alternative_methods.values():
-                            if method_name in year_data:
-                                values.append(year_data[method_name]['value'])
-                        
-                        if values:
-                            avg_value = sum(values) / len(values)
-                            method_averages[method_name] = avg_value
-                    
-                    f.write("\nMETHOD COMPARISON (10-Year Averages):\n")
-                    for method_name, avg_value in method_averages.items():
-                        method_display = method_name.replace('_', ' ').title()
-                        f.write(f"{method_display:25s}: ${avg_value:>15,.0f}\n")
-                    
-                    # Show methodology explanation
-                    f.write("\nMETHODOLOGY EXPLANATION:\n")
-                    f.write("1. Traditional Method: Net Income + Depreciation - CapEx - Working Capital Changes\n")
-                    f.write("   - Warren Buffett's original formula\n")
-                    f.write("   - Best for stable businesses with predictable working capital\n\n")
-                    f.write("2. Operating Cash Flow Method: Operating Cash Flow - CapEx\n")
-                    f.write("   - Alternative approach discussed by Buffett\n")
-                    f.write("   - Uses actual cash flow from operations\n")
-                    f.write("   - May be more accurate for businesses with volatile working capital\n\n")
-                    f.write("3. Free Cash Flow Method: Operating Cash Flow - CapEx\n")
-                    f.write("   - Standard financial analysis approach\n")
-                    f.write("   - Widely used by analysts and investors\n\n")
-                    f.write("4. Maintenance CapEx Run-Rate: Operating Cash Flow - Maintenance CapEx (10-quarter average)\n")
-                    f.write("   - Maintenance CapEx is estimated as the average CapEx over the last 10 quarters, as a proxy for the capital needed to sustain operations.\n")
-                    f.write("   - This method is useful when true maintenance CapEx is not disclosed, providing a practical run-rate estimate.\n\n")
-                    
-                    # Show differences
-                    if 'traditional' in method_averages and 'operating_cash_flow' in method_averages:
-                        trad_avg = method_averages['traditional']
-                        ocf_avg = method_averages['operating_cash_flow']
-                        if trad_avg != 0:
-                            diff_pct = ((ocf_avg - trad_avg) / abs(trad_avg)) * 100
-                            f.write(f"Operating Cash Flow vs Traditional: {diff_pct:+.1f}% difference\n")
-                            if abs(diff_pct) > 20:
-                                f.write("Large difference suggests reviewing working capital treatment\n")
-                            elif abs(diff_pct) < 5:
-                                f.write("Methods are very consistent\n")
-                    
-                    f.write("\n")
-                    
-                    # Alternative valuations if available
-                    if alternative_valuations:
-                        f.write("FAIR VALUE USING ALTERNATIVE METHODS:\n")
-                        primary_fv = valuation_results.get('fair_value_per_share', 0)
-                        f.write(f"Traditional Method Fair Value: ${primary_fv:.2f} per share\n")
-                        
-                        for method_name, results in alternative_valuations.items():
+            # Detect insurance/bank tickers
+                is_insurance = ticker.strip().lower() in ["lnc", "brk.b", "brk.a", "pru", "met", "all", "hig", "aig", "afg", "cna", "l", "unm", "gl", "ajg", "pfg", "cno", "sig", "ath", "voya", "lfg", "bro", "trv", "wrb", "acgl", "mkln", "kmpr", "argo", "rli", "faft", "mcsy", "hmn", "ufcs", "nghc", "mbi", "esnt", "mtg", "amhc", "amhc.u", "amhc.ws"]
+                with open(output_file, 'w') as f:
+                    f.write(f"MARKETSWIMMER ENHANCED FAIR VALUE ANALYSIS - {ticker.upper()}\n")
+                    f.write("=" * 50 + "\n\n")
+                    # Alternative Owner Earnings Methods section
+                    if alternative_methods and not is_insurance:
+                        f.write("ALTERNATIVE OWNER EARNINGS METHODS:\n")
+                        f.write("=" * 50 + "\n")
+                        # Calculate averages for each method
+                        method_averages = {}
+                        for method_name in ['traditional', 'operating_cash_flow', 'free_cash_flow', 'maintenance_capex_runrate']:
+                            values = []
+                            for year_data in alternative_methods.values():
+                                if method_name in year_data:
+                                    values.append(year_data[method_name]['value'])
+                            if values:
+                                avg_value = sum(values) / len(values)
+                                method_averages[method_name] = avg_value
+                        f.write("\nMETHOD COMPARISON (10-Year Averages):\n")
+                        for method_name, avg_value in method_averages.items():
                             method_display = method_name.replace('_', ' ').title()
-                            alt_fv = results.get('fair_value_per_share', 0)
-                            f.write(f"{method_display} Fair Value: ${alt_fv:.2f} per share\n")
-                            
-                            if primary_fv > 0:
-                                diff_pct = ((alt_fv - primary_fv) / primary_fv) * 100
-                                f.write(f"   Difference from Traditional: {diff_pct:+.1f}%\n")
-                        
+                            f.write(f"{method_display:25s}: ${avg_value:>15,.0f}\n")
+                        # Show methodology explanation
+                        f.write("\nMETHODOLOGY EXPLANATION:\n")
+                        f.write("1. Traditional Method: Net Income + Depreciation - CapEx - Working Capital Changes\n")
+                        f.write("   - Warren Buffett's original formula\n")
+                        f.write("   - Best for stable businesses with predictable working capital\n\n")
+                        f.write("2. Operating Cash Flow Method: Operating Cash Flow - CapEx\n")
+                        f.write("   - Alternative approach discussed by Buffett\n")
+                        f.write("   - Uses actual cash flow from operations\n")
+                        f.write("   - May be more accurate for businesses with volatile working capital\n\n")
+                        f.write("3. Free Cash Flow Method: Operating Cash Flow - CapEx\n")
+                        f.write("   - Standard financial analysis approach\n")
+                        f.write("   - Widely used by analysts and investors\n\n")
+                        f.write("4. Maintenance CapEx Run-Rate: Operating Cash Flow - Maintenance CapEx (10-quarter average)\n")
+                        f.write("   - Maintenance CapEx is estimated as the average CapEx over the last 10 quarters, as a proxy for the capital needed to sustain operations.\n")
+                        f.write("   - This method is useful when true maintenance CapEx is not disclosed, providing a practical run-rate estimate.\n\n")
+                        # Show differences
+                        if 'traditional' in method_averages and 'operating_cash_flow' in method_averages:
+                            trad_avg = method_averages['traditional']
+                            ocf_avg = method_averages['operating_cash_flow']
+                            if trad_avg != 0:
+                                diff_pct = ((ocf_avg - trad_avg) / trad_avg) * 100
+                                f.write(f"Operating Cash Flow vs Traditional: {diff_pct:+.1f}% difference\n")
+                                if abs(diff_pct) > 20:
+                                    f.write("Large difference suggests reviewing working capital treatment\n")
+                                elif abs(diff_pct) < 5:
+                                    f.write("Methods are very consistent\n")
                         f.write("\n")
+                        # Alternative valuations if available
+                        if alternative_valuations:
+                            f.write("FAIR VALUE USING ALTERNATIVE METHODS:\n")
+                            primary_fv = valuation_results.get('fair_value_per_share', 0)
+                            f.write(f"Traditional Method Fair Value: ${primary_fv:.2f} per share\n")
+                            for method_name, results in alternative_valuations.items():
+                                method_display = method_name.replace('_', ' ').title()
+                                alt_fv = results.get('fair_value_per_share', 0)
+                                f.write(f"{method_display} Fair Value: ${alt_fv:.2f} per share\n")
+                                if primary_fv > 0:
+                                    diff_pct = ((alt_fv - primary_fv) / primary_fv) * 100
+                                    f.write(f"   Difference from Traditional: {diff_pct:+.1f}%\n")
+                            f.write("\n")
+                    elif is_insurance:
+                        f.write("ALTERNATIVE OWNER EARNINGS METHODS:\n")
+                        f.write("=" * 50 + "\n")
+                        f.write("[WARNING] OCF-based and FCF-based fair value are suppressed for insurance/bank tickers due to unreliable cash flow metrics. Only the traditional method is shown.\n\n")
+                    # ...existing code...
                 
                 # Balance sheet components if available
                 if balance_data:
@@ -1024,13 +1175,13 @@ class FairValueCalculator:
                     f.write(f"Cash & Short-term Investments: ${balance_data.get('cash_and_equivalents', 0) + balance_data.get('short_term_investments', 0):,.0f}\n")
                     f.write(f"Total Debt: ${balance_data.get('total_debt', 0):,.0f}\n")
                     if balance_data.get('preferred_stock', 0) > 0:
-                        f.write(f"Preferred Stock: ${balance_data['preferred_stock']:,.0f}\n")
+                        f.write(f"Preferred Stock: ${balance_data.get('preferred_stock', 0):,.0f}\n")
                         if balance_data.get('preferred_shares', 0) > 0:
-                            per_share = balance_data['preferred_stock'] / balance_data['preferred_shares']
+                            per_share = balance_data.get('preferred_stock', 0) / balance_data.get('preferred_shares', 0)
                             f.write(f"Preferred Shares Outstanding: {balance_data['preferred_shares']:,.0f}\n")
                             f.write(f"Preferred Stock per Share: ${per_share:,.0f}\n")
                     if balance_data.get('shares_outstanding', 0) > 0:
-                        f.write(f"Common Shares Outstanding: {balance_data['shares_outstanding']:,.0f}\n")
+                        f.write(f"Common Shares Outstanding: {balance_data.get('shares_outstanding', 0):,.0f}\n")
                     f.write("\n")
                 
                 # Base case summary
@@ -1096,9 +1247,7 @@ class FairValueCalculator:
                 f.write("- Preferred stock treated as debt-like obligation\n")
                 f.write("- Insurance company methodology excludes working capital changes\n")
                 f.write("- Balance sheet data from most recent quarter\n")
-            
-            print(f"\n[SAVE] Enhanced valuation report saved to: {output_file}")
-            
+                print(f"\n[SAVE] Enhanced valuation report saved to: {output_file}")
         except Exception as e:
             print(f"[ERROR] Failed to save report: {e}")
 

@@ -119,7 +119,7 @@ class AnalysisWorkflow:
                 annual_calculator.load_financial_data(str(data_file))
                 
                 progress.update(task, description="Calculating annual owner earnings...")
-                annual_results = annual_calculator.calculate_owner_earnings_by_period('Annual')
+                annual_results = annual_calculator.calculate_annual_owner_earnings()
                 
                 # Calculate quarterly data with fresh calculator
                 progress.update(task, description="Calculating quarterly owner earnings...")
@@ -130,8 +130,8 @@ class AnalysisWorkflow:
                 progress.update(task, description="Saving results...")
                 clean_ticker = ticker.replace('.', '_').upper()
                 
-                annual_output = self.data_folder / f"owner_earnings_annual_{clean_ticker.lower()}.csv"
-                quarterly_output = self.data_folder / f"owner_earnings_quarterly_{clean_ticker.lower()}.csv"
+                annual_output = self.data_folder / f"{clean_ticker}_owner_earnings_annual.csv"
+                quarterly_output = self.data_folder / f"{clean_ticker}_owner_earnings_quarterly.csv"
                 
                 # Debug information
                 console.print(f"[dim]DEBUG: Saving to {annual_output}[/dim]")

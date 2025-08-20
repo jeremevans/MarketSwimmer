@@ -244,7 +244,7 @@ class OwnerEarningsCalculator:
             all_periods.update(component.keys())
 
         if not all_periods:
-            print("[ERROR] No available periods found in owner earnings data. Skipping calculation.")
+            print("[ERROR] No available periods found. Skipping calculation.")
             return {}
 
         owner_earnings = {}
@@ -631,7 +631,7 @@ class OwnerEarningsCalculator:
         if not current_assets and not current_liabilities:
             print("   [ERROR] Could not find current assets or liabilities in balance sheet")
             return {}
-        all_years = set(current_assets.keys()) | set(current_liabilities.keys())
+        # all_years = set(current_assets.keys()) | set(current_liabilities.keys())
         all_periods = set(current_assets.keys()) | set(current_liabilities.keys())
         if current_assets:
             print(
@@ -646,7 +646,7 @@ class OwnerEarningsCalculator:
         print(f"   [MONEY] Working Capital Levels: {working_capital_levels}")
         self._print_debt_analysis(self.statements['balance_sheet'], periods_to_extract)
         print("\n   [DATA] WORKING CAPITAL CHANGES:")
-        sorted_years = sorted(working_capital_levels.keys())
+        # sorted_years = sorted(working_capital_levels.keys())
         sorted_periods = sorted(working_capital_levels.keys())
         working_capital_changes = {}
         for i in range(1, len(sorted_periods)):
@@ -779,14 +779,20 @@ class OwnerEarningsCalculator:
             mask = first_col.apply(lambda x: any(term in x for term in search_terms_lower))
             matches = mask[mask].index
             if len(matches) == 0:
+                print(f"   [WARNING] No match found for search terms: {search_terms}")
                 return {}
             row_idx = matches[0]
+
+        # Defensive check: ensure row_idx is within bounds
+        if row_idx >= len(df):
+            print(f"   [WARNING] Row index {row_idx} out of bounds for search terms: {search_terms}")
+            return {}
 
         # Extract values for the found row
         row = df.iloc[row_idx]
         period_cols = get_year_cols(df)
         result = {}
-        for col, period_key, year, quarter_priority, month_part in period_cols[:years_to_extract]:
+        for col, period_key, _, _, _ in period_cols[:years_to_extract]:
             try:
                 value = row[col]
                 if pd.isna(value) or (isinstance(value, str) and not value.replace('.', '', 1).replace('-', '', 1).isdigit()):
@@ -838,9 +844,8 @@ class OwnerEarningsCalculator:
             print(f"      - Inventory changes: {inventory_change}")
         if payables_change:
             print(f"      - Payables changes: {payables_change}")
-        all_years = set(receivables_change) | set(inventory_change) | set(payables_change)
         working_capital_change = {}
-        for year in all_years:
+        for year in set(receivables_change) | set(inventory_change) | set(payables_change):
             wc_change = 0
             components = []
             if year in receivables_change:
@@ -877,16 +882,18 @@ class OwnerEarningsCalculator:
             return assets, liabilities
 
         def get_working_capital_levels(assets, liabilities):
-            all_years = set()
             if assets:
-                all_years.update(assets.keys())
                 print(f"   [CHART] Current Assets: {assets}")
             if liabilities:
-                all_years.update(liabilities.keys())
                 print(f"   [DECLINE] Current Liabilities: {liabilities}")
+            years = set()
+            if assets:
+                years.update(assets.keys())
+            if liabilities:
+                years.update(liabilities.keys())
             levels = {
                 year: assets.get(year, 0) - liabilities.get(year, 0)
-                for year in all_years
+                for year in years
             }
             print(f"   [MONEY] Working Capital Levels: {levels}")
             return levels
@@ -920,10 +927,10 @@ class OwnerEarningsCalculator:
 
         def get_working_capital_changes(levels):
             changes = {}
-            sorted_years = sorted(levels.keys())
-            for i in range(1, len(sorted_years)):
-                current_year = sorted_years[i]
-                previous_year = sorted_years[i-1]
+            years = sorted(levels.keys())
+            for i in range(1, len(years)):
+                current_year = years[i]
+                previous_year = years[i-1]
                 current_wc = levels[current_year]
                 previous_wc = levels[previous_year]
                 wc_change = current_wc - previous_wc
@@ -986,8 +993,8 @@ class OwnerEarningsCalculator:
                 total_years = len(wc_changes)
 
                 for year in wc_changes:
-                    wc_change =(wc_changes.get(year, 0))
-                    net_income = (net_incomes.get(year, 1))  # Avoid division by zero
+                    wc_change = wc_changes.get(year, 0)
+                    net_income = net_incomes.get(year, 1)  # Avoid division by zero
 
                     if net_income > 0 and wc_change > 2 * net_income:  # WC change > 2x net income
                         large_wc_count += 1
@@ -1037,8 +1044,8 @@ class OwnerEarningsCalculator:
                 large_wc_count = 0
                 total_years = len(wc_changes)
                 for year in wc_changes:
-                    wc_change = (wc_changes.get(year, 0))
-                    net_income = (net_incomes.get(year, 1))
+                    wc_change = wc_changes.get(year, 0)
+                    net_income = net_incomes.get(year, 1)
                     if net_income > 0 and wc_change > 5 * net_income:
                         large_wc_count += 1
                 if total_years > 0 and large_wc_count / total_years > 0.5:
@@ -1056,8 +1063,8 @@ class OwnerEarningsCalculator:
                 low_capex_count = 0
                 total_years = len(capex_data)
                 for year in capex_data:
-                    capex = (capex_data.get(year, 0))
-                    net_income = (net_incomes.get(year, 1))
+                    capex = capex_data.get(year, 0)
+                    net_income = net_incomes.get(year, 1)
                     if net_income > 0 and capex < 0.2 * net_income:
                         low_capex_count += 1
                 if total_years > 0 and low_capex_count / total_years > 0.6:
@@ -1337,13 +1344,77 @@ class OwnerEarningsCalculator:
         print_recommendations()
 
 
+
     def calculate_annual_owner_earnings(self):
-        """Calculate owner earnings using annual financial data."""
-        # Not yet implemented
+        """Calculate owner earnings using annual financial data only (mechanical extraction)."""
+        self.preferred_data_type = 'Annual'
+        self.load_financial_statements_by_type('Annual')
+        owner_earnings = self.calculate_owner_earnings()
+        is_bank = self.force_bank or self._detect_bank()
+        if not owner_earnings:
+            print("[ERROR] No owner earnings data for annual period. Returning None.")
+            return None
+        df = self._build_owner_earnings_dataframe(owner_earnings, is_bank)
+        if df is None or getattr(df, 'empty', True):
+            print("[ERROR] Owner earnings DataFrame for annual period is None or empty.")
+            return None
+            # Debug: print all periods before filtering
+        print("[DEBUG] All periods in DataFrame before annual filtering:", df['Period'].tolist())
+
+        # Map periods like '2025Q1' (Jan 25 fiscal year end) or '2024Q4' (Dec 24) to annual periods for the previous year
+        def map_to_annual(period):
+            # Accepts 'YYYYQ1', 'YYYYQ4', etc. Returns the fiscal year for Q1 (Jan) and Q4 (Dec) as previous year
+            if isinstance(period, str):
+                import re
+                m = re.match(r"(\d{4})Q([1-4])", period)
+                if m:
+                    year = int(m.group(1))
+                    q = int(m.group(2))
+                    # Q1 (Jan fiscal year end) and Q4 (Dec fiscal year end) are common for annual reporting
+                    if q == 1:
+                        return str(year - 1)  # Jan 25 = FY2024
+                    if q == 4:
+                        return str(year)      # Dec 24 = FY2024
+            # Also accept plain 4-digit years
+            if len(period) == 4 and period.isdigit():
+                return period
+            return None
+
+        # Build a new DataFrame with mapped annual periods
+        df['AnnualPeriod'] = df['Period'].apply(map_to_annual)
+        df_annual = df.dropna(subset=['AnnualPeriod']).copy()
+        if df_annual.empty:
+            print("[ERROR] No annual periods found in DataFrame. Periods were:", df['Period'].tolist())
+            return None
+        # Group by AnnualPeriod and aggregate (sum or mean as appropriate)
+        # Here, we take the row with the latest Period for each AnnualPeriod (since it's the fiscal year end)
+        df_annual = df_annual.sort_values('Period', ascending=False).drop_duplicates('AnnualPeriod', keep='first')
+        df_annual = df_annual.set_index('AnnualPeriod')
+        return df_annual
 
     def calculate_quarterly_owner_earnings(self):
-        """Calculate owner earnings using quarterly financial data."""
-        # Not yet implemented
+        """Calculate owner earnings using quarterly financial data only (mechanical extraction)."""
+        self.preferred_data_type = 'Quarterly'
+        self.load_financial_statements_by_type('Quarterly')
+        owner_earnings = self.calculate_owner_earnings()
+        is_bank = self.force_bank or self._detect_bank()
+        if not owner_earnings:
+            print("[ERROR] No owner earnings data for quarterly period. Returning None.")
+            return None
+        df = self._build_owner_earnings_dataframe(owner_earnings, is_bank)
+        if df is None or getattr(df, 'empty', True):
+            print("[ERROR] Owner earnings DataFrame for quarterly period is None or empty.")
+            return None
+        # Filter DataFrame to only quarterly periods (quarter_priority in 1-4 or month in period string)
+        def is_quarterly(period):
+            if isinstance(period, str):
+                return any(m in period for m in ['Mar', 'Jun', 'Sep', 'Dec', 'Q1', 'Q2', 'Q3', 'Q4']) or ', Q' in period
+            return False
+        df_quarterly = df[df['Period'].apply(is_quarterly)].copy()
+        if df_quarterly.empty:
+            print("[ERROR] No quarterly periods found in DataFrame.")
+            return None
+        return df_quarterly
 
 
     def print_analysis_report(self):
