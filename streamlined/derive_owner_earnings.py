@@ -8,9 +8,13 @@ Input is expected in the 'input' folder, output is saved to the 'output' folder.
 import os
 import pandas as pd
 from working_capital import extract_buffett_nwc_change
+from prepare_input import prepare_input_file
 
 if __name__ == "__main__":
     import sys
+
+    
+
     if len(sys.argv) < 2:
         print("Usage: python derive_owner_earnings.py <XLSX_FILE>")
         sys.exit(1)
@@ -62,7 +66,10 @@ if __name__ == "__main__":
     )
     print("\nOwner Earnings (using Buffett NWC Change, in millions):")
     print((combined / 1e6).round(2))
+    # Extract ticker from XLSX filename (before first underscore or dot)
+    base_xlsx = os.path.basename(xlsx_file)
+    ticker = base_xlsx.split('_')[0].split('.')[0].upper()
     owner_earnings_path = os.path.join(
-        output_dir, 'owner_earnings_output.csv')
+        output_dir, f'{ticker}_owner_earnings_output.csv')
     combined.to_csv(owner_earnings_path)
     print(f"Saved output to {owner_earnings_path}.\n")

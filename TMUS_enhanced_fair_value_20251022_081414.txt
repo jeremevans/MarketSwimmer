@@ -1,0 +1,35 @@
+MARKETSWIMMER ENHANCED FAIR VALUE ANALYSIS - TMUS
+==================================================
+
+ALTERNATIVE OWNER EARNINGS METHODS:
+==================================================
+
+METHOD COMPARISON (10-Year Averages):
+Operating Cash Flow      : $ 18,550,300,000
+Free Cash Flow           : $ 18,550,300,000
+Maintenance Capex Runrate: $ 18,550,300,000
+
+METHODOLOGY EXPLANATION:
+1. Traditional Method: Net Income + Depreciation - CapEx - Working Capital Changes
+   - Warren Buffett's original formula
+   - Best for stable businesses with predictable working capital
+
+2. Operating Cash Flow Method: Operating Cash Flow - CapEx
+   - Alternative approach discussed by Buffett
+   - Uses actual cash flow from operations
+   - May be more accurate for businesses with volatile working capital
+
+3. Free Cash Flow Method: Operating Cash Flow - CapEx
+   - Standard financial analysis approach
+   - Widely used by analysts and investors
+
+4. Maintenance CapEx Run-Rate: Operating Cash Flow - Maintenance CapEx (10-quarter average)
+   - Maintenance CapEx is estimated as the average CapEx over the last 10 quarters, as a proxy for the capital needed to sustain operations.
+   - This method is useful when true maintenance CapEx is not disclosed, providing a practical run-rate estimate.
+
+
+FAIR VALUE USING ALTERNATIVE METHODS:
+Traditional Method Fair Value: $86.15 per share
+Operating Cash Flow Fair Value: $251.94 per share
+   Difference from Traditional: +192.4%
+

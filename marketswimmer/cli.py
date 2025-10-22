@@ -19,6 +19,11 @@ import time
 # Initialize Rich console for beautiful output
 console = Console()
 
+# Note: module-level argv rewriting was intentionally removed to avoid surprising
+# side-effects at import time. We keep a safe rewrite in `main()` which runs when
+# the CLI entry point is executed (console_scripts or `-m`), so legacy single-dash
+# invocations are still supported without mutating argv during module import.
+
 # Create the main Typer app
 app = typer.Typer(
     name="marketswimmer",
@@ -26,6 +31,41 @@ app = typer.Typer(
     epilog="For more help on a specific command, use: marketswimmer COMMAND --help",
     rich_markup_mode="rich"
 )
+
+
+# Backwards-compatibility shim:
+# Historically some users invoked the CLI like `marketswimmer -gui` or `marketswimmer -g`.
+# Typer expects subcommands (e.g., `marketswimmer gui`). Before the Typer app runs,
+# rewrite a legacy single dash invocation into the proper subcommand so the CLI behaves
+# sensibly for both new and old usage patterns.
+def _rewrite_legacy_invocation(argv: list[str]) -> None:
+    """Rewrite a legacy single-dash invocation into the proper subcommand.
+
+    Rules:
+    - Only rewrite when there is exactly one extra argument (len(argv) == 2).
+      This reduces accidental rewrites when users pass flags/options.
+    - Support a small, explicit mapping of historical short flags to subcommands.
+    """
+    if not argv or len(argv) != 2:
+        return
+    if not isinstance(argv[1], str) or not argv[1].startswith("-"):
+        return
+
+    candidate = argv[1].lstrip("-").lower()
+    # Explicit mapping: short historical flags -> subcommand name
+    mapping = {
+        "g": "gui",
+        "gui": "gui",
+        "a": "analyze",
+        "an": "analyze",
+        "s": "status",
+        "st": "status",
+        "v": "version",
+    }
+
+    if candidate in mapping:
+        argv[1] = mapping[candidate]
+
 
 def check_python_executable():
     """Find the best Python executable to use."""
@@ -722,7 +762,16 @@ def cleanup():
 
 def main():
     """Main entry point for the CLI."""
+    # Support legacy single-dash invocations like `marketswimmer -gui` or `marketswimmer -g`
+    try:
+        import sys
+        _rewrite_legacy_invocation(sys.argv)
+    except Exception:
+        pass
+
     app()
 
 if __name__ == "__main__":
-    app()
+    # When executed as a module (`python -m marketswimmer.cli`) call main()
+    # so legacy-flag rewriting in `main()` is applied.
+    main()

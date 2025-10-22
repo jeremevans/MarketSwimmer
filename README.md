@@ -36,18 +36,39 @@ pip install marketswimmer
 
 ### Command Line Usage
 
-```bash
+````bash
 # Launch GUI
 marketswimmer gui
 
+## Converter helper
+----------------
+
+The `streamlined/convert_io.py` module provides two convenience functions and a tiny CLI to convert between CSV and XLSX:
+
+- `csv_to_xlsx(csv_path, xlsx_path)` — read a CSV and write an XLSX
+- `xlsx_to_csv(xlsx_path, csv_path)` — read an XLSX and write a CSV
+
+Example CLI usage:
+
+```sh
+python -m streamlined.convert_io --csv-to-xlsx data/my.csv streamlined/output/my.xlsx
+python -m streamlined.convert_io --xlsx-to-csv streamlined/output/my.xlsx data/my.csv
+````
+
+The converter was used to create XLSX copies of the CSVs in `data/` and place them in `streamlined/output/` during development.
+
 # Process downloaded data
+
 python process_financial_data.py TICKER
 
 # Create visualizations
+
 marketswimmer visualize --ticker TICKER
 
 # Full analysis
+
 marketswimmer analyze TICKER
+
 ```
 
 ### GUI Workflow
@@ -67,7 +88,9 @@ marketswimmer analyze TICKER
 ## 💡 Owner Earnings Formula
 
 ```
+
 Owner Earnings = Net Income + Depreciation/Amortization - CapEx - Working Capital Changes
+
 ```
 
 ## 🎯 Features
@@ -85,3 +108,4 @@ Owner Earnings = Net Income + Depreciation/Amortization - CapEx - Working Capita
 - pandas, matplotlib, seaborn
 - PyQt6 (for GUI)
 - Internet connection (for data download)
+```
