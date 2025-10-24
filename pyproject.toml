@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "marketswimmer"
-version = "2.5.0"
+version = "2.5.3"
 authors = [
     {name = "Jeremy Evans", email = "jeremyevans@hey.com"},
 ]
-description = "Warren Buffett's Owner Earnings Analysis Tool - Calculate true economic earnings for any stock"
+description = "Modern Python tool for Buffett's Owner Earnings, DCF fair value, and robust quarterly analysis."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.8"

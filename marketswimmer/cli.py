@@ -19,6 +19,11 @@ import time
 # Initialize Rich console for beautiful output
 console = Console()
 
+# Note: module-level argv rewriting was intentionally removed to avoid surprising
+# side-effects at import time. We keep a safe rewrite in `main()` which runs when
+# the CLI entry point is executed (console_scripts or `-m`), so legacy single-dash
+# invocations are still supported without mutating argv during module import.
+
 # Create the main Typer app
 app = typer.Typer(
     name="marketswimmer",
@@ -26,6 +31,41 @@ app = typer.Typer(
     epilog="For more help on a specific command, use: marketswimmer COMMAND --help",
     rich_markup_mode="rich"
 )
+
+
+# Backwards-compatibility shim:
+# Historically some users invoked the CLI like `marketswimmer -gui` or `marketswimmer -g`.
+# Typer expects subcommands (e.g., `marketswimmer gui`). Before the Typer app runs,
+# rewrite a legacy single dash invocation into the proper subcommand so the CLI behaves
+# sensibly for both new and old usage patterns.
+def _rewrite_legacy_invocation(argv: list[str]) -> None:
+    """Rewrite a legacy single-dash invocation into the proper subcommand.
+
+    Rules:
+    - Only rewrite when there is exactly one extra argument (len(argv) == 2).
+      This reduces accidental rewrites when users pass flags/options.
+    - Support a small, explicit mapping of historical short flags to subcommands.
+    """
+    if not argv or len(argv) != 2:
+        return
+    if not isinstance(argv[1], str) or not argv[1].startswith("-"):
+        return
+
+    candidate = argv[1].lstrip("-").lower()
+    # Explicit mapping: short historical flags -> subcommand name
+    mapping = {
+        "g": "gui",
+        "gui": "gui",
+        "a": "analyze",
+        "an": "analyze",
+        "s": "status",
+        "st": "status",
+        "v": "version",
+    }
+
+    if candidate in mapping:
+        argv[1] = mapping[candidate]
+
 
 def check_python_executable():
     """Find the best Python executable to use."""
@@ -653,9 +693,85 @@ def shares_analysis(
     except Exception as e:
         console.print(f"[red]Error in shares analysis: {e}[/red]")
 
+
+# --- CLEANUP COMMAND ---
+@app.command()
+def cleanup():
+    """Remove all generated analysis artifacts and temporary files."""
+    import sys, os
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+    try:
+        import sys
+        import subprocess
+        import platform
+        import os
+
+        print("MarketSwimmer Cleanup Script")
+        print("Removing analysis output folders and text files...")
+
+        # On Windows, use cleanup.ps1 for robust folder deletion
+        if platform.system() == "Windows":
+            ps1_path = os.path.join(os.path.dirname(__file__), "..", "cleanup.ps1")
+            ps1_path = os.path.abspath(ps1_path)
+            try:
+                subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", ps1_path], check=True)
+            except Exception as e:
+                print(f"\u2717 Error running cleanup.ps1: {e}")
+        else:
+            # Fallback: existing Python cleanup logic for non-Windows
+            import shutil
+            import glob
+            from pathlib import Path
+
+            folders_to_delete = [
+                "analysis_output",
+                "charts",
+                "data",
+                "downloaded_files"
+            ]
+
+            for folder in folders_to_delete:
+                if os.path.exists(folder):
+                    print(f"Deleting folder: {folder}")
+                    try:
+                        shutil.rmtree(folder)
+                    except Exception as e:
+                        print(f"\u2717 Error deleting {folder}: {e}")
+                else:
+                    print(f"\u2713 Folder not found (already clean): {folder}")
+
+            # Delete all .txt files in the base directory
+            txt_files = glob.glob("*.txt")
+            if txt_files:
+                print("Deleting .txt files in base directory:")
+                for file in txt_files:
+                    print(f"  - {file}")
+                    try:
+                        os.remove(file)
+                    except Exception as e:
+                        print(f"\u2717 Error deleting {file}: {e}")
+                print(f"\u2713 Deleted {len(txt_files)} .txt files")
+            else:
+                print("\u2713 No .txt files found in base directory")
+
+            print("")
+            print("Cleanup completed successfully!")
+            print("All analysis output folders and text files have been removed.")
+    except Exception as e:
+        console.print(f"[red]Cleanup failed: {e}[/red]")
+
 def main():
     """Main entry point for the CLI."""
+    # Support legacy single-dash invocations like `marketswimmer -gui` or `marketswimmer -g`
+    try:
+        import sys
+        _rewrite_legacy_invocation(sys.argv)
+    except Exception:
+        pass
+
     app()
 
 if __name__ == "__main__":
-    app()
+    # When executed as a module (`python -m marketswimmer.cli`) call main()
+    # so legacy-flag rewriting in `main()` is applied.
+    main()

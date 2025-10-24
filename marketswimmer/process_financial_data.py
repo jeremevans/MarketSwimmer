@@ -14,95 +14,146 @@ def process_xlsx_to_quarterly_data(xlsx_file, ticker, output_path=Path("data")):
     """
     Process XLSX financial export to extract quarterly data
     """
+    # Read all relevant quarterly sheets
+    income_df = pd.read_excel(xlsx_file, sheet_name='Income Statement, Q')
+    cashflow_df = pd.read_excel(xlsx_file, sheet_name='Cash Flow, Q')
+    balance_df = pd.read_excel(xlsx_file, sheet_name='Balance Sheet, Q')
+
+    # Diagnostic: print all column headers from each quarterly sheet immediately
+    import sys
+    print("[DIAGNOSTIC] Income Statement, Q columns:", list(income_df.columns)); sys.stdout.flush()
+    print("[DIAGNOSTIC] Cash Flow, Q columns:", list(cashflow_df.columns)); sys.stdout.flush()
+    print("[DIAGNOSTIC] Balance Sheet, Q columns:", list(balance_df.columns)); sys.stdout.flush()
+
     print(f">> Processing quarterly financial data for {ticker}...")
-    
-    # Read the quarterly income statement
-    df = pd.read_excel(xlsx_file, sheet_name='Income Statement, Q')
-    print(f">> Loaded quarterly data with shape: {df.shape}")
-    
-    # Extract quarterly periods from column headers (like "Jun '25", "Mar '25", etc.)
-    quarterly_periods = []
-    for col in df.columns[1:]:  # Skip first column (row labels)
-        if "'" in str(col):  # Quarterly format like "Jun '25"
-            quarterly_periods.append(str(col))
-    
-    print(f">> Found {len(quarterly_periods)} quarterly data points: {quarterly_periods[:12]}")  # Show first 12
-    
-    # Extract quarterly financial data
+
+    # Extract all columns that look like quarters (e.g., "Jan '25", "Apr '25", etc.)
+    # Robustly detect all valid quarter columns (e.g., Jan '25, Apr '25, Jul '24, Oct '24, etc.)
+    # Map months to quarter numbers
+    month_to_quarter = {
+        'Jan': 1, 'Feb': 1, 'Mar': 1,
+        'Apr': 2, 'May': 2, 'Jun': 2,
+        'Jul': 3, 'Aug': 3, 'Sep': 3,
+        'Oct': 4, 'Nov': 4, 'Dec': 4
+    }
+    def is_quarter_col(col):
+        if not isinstance(col, str):
+            return False
+        parts = col.split(" '")
+        if len(parts) != 2:
+            return False
+        month = parts[0]
+        return month in month_to_quarter
+
+    # Diagnostic: print all column headers from each quarterly sheet
+    print("[DIAGNOSTIC] Income Statement, Q columns:", list(income_df.columns))
+    print("[DIAGNOSTIC] Cash Flow, Q columns:", list(cashflow_df.columns))
+    print("[DIAGNOSTIC] Balance Sheet, Q columns:", list(balance_df.columns))
+
+    quarter_cols = []
+    seen_periods = set()
+    for df in [income_df, cashflow_df, balance_df]:
+        for col in df.columns[1:]:
+            if is_quarter_col(col):
+                month_part, year_part = col.split(" '")
+                year = 2000 + int(year_part) if int(year_part) < 50 else 1900 + int(year_part)
+                quarter_num = month_to_quarter.get(month_part, None)
+                if not quarter_num:
+                    continue
+                period_key = f"{year}Q{quarter_num}"
+                # Only add if not already seen (prevents duplicates)
+                if period_key not in seen_periods:
+                    quarter_cols.append((col, year, quarter_num, period_key))
+                    seen_periods.add(period_key)
+
+    print(f">> Found {len(quarter_cols)} unique quarterly columns: {[c[0] for c in quarter_cols[:12]]}")
+
+    # Build a dict of period_key -> metrics
     quarterly_data = {}
-    
-    for period in quarterly_periods[:40]:  # Limit to last 40 quarters (10 years)
+    for col, year, quarter_num, period_key in quarter_cols:
         try:
-            # Convert period format from "Jun '25" to "2025Q2" 
-            month_part, year_part = period.split(" '")
-            year = 2000 + int(year_part) if int(year_part) < 50 else 1900 + int(year_part)
-            
-            # Map months to quarters
-            month_to_quarter = {
-                'Mar': 'Q1', 'Jun': 'Q2', 'Sep': 'Q3', 'Dec': 'Q4'
+            # Extract metrics from each sheet
+            def get_metric(df, metric_names):
+            import sys
+            print(f"[DIAGNOSTIC] Entered process_xlsx_to_quarterly_data for {ticker}"); sys.stdout.flush()
+            try:
+                income_df = pd.read_excel(xlsx_file, sheet_name='Income Statement, Q')
+                cashflow_df = pd.read_excel(xlsx_file, sheet_name='Cash Flow, Q')
+                balance_df = pd.read_excel(xlsx_file, sheet_name='Balance Sheet, Q')
+            except Exception as e:
+                print(f"[DIAGNOSTIC] ERROR loading quarterly sheets: {e}"); sys.stdout.flush()
+                raise
+
+                        if pd.notna(val):
+                            return float(val)
+                return 0.0
+
+            net_income = get_metric(income_df, ['Net Income Common', 'Net Income'])
+            depreciation = get_metric(cashflow_df, ['Depreciation & Amortization', 'Depreciation'])
+            capex = get_metric(cashflow_df, ['Capital expenditures', 'Capital Expenditures', 'Purchase of property'])
+            curr_assets = get_metric(balance_df, ['Total current assets', 'Current Assets'])
+            curr_liab = get_metric(balance_df, ['Total current liabilities', 'Current Liabilities'])
+            quarterly_data[period_key] = {
+                'Net Income': net_income,
+                'Depreciation': depreciation,
+                'CapEx': capex,
+                'Current Assets': curr_assets,
+                'Current Liabilities': curr_liab,
+                'year': year,
+                'quarter': quarter_num
             }
-            quarter = month_to_quarter.get(month_part, 'Q1')
-            period_key = f"{year}{quarter}"
-            
-            # Extract financial metrics for this quarter
-            quarter_data = {}
-            
-            # Find and extract each metric
-            for idx, row in df.iterrows():
-                metric_name = str(row.iloc[0]).strip()
-                value = row[period]
-                
-                if pd.notna(value) and metric_name:
-                    # Convert to numeric if it's not already
-                    try:
-                        numeric_value = float(value)
-                        quarter_data[metric_name] = numeric_value
-                    except:
-                        pass
-            
-            if quarter_data:
-                quarterly_data[period_key] = quarter_data
-                
         except Exception as e:
-            print(f"   Warning: Could not process period {period}: {e}")
+            print(f"   Warning: Could not process period {col}: {e}")
             continue
-    
-    # Save processed quarterly data
-    json_file = output_path / f"{ticker.lower()}_quarterly_data.json"
-    with open(json_file, 'w') as f:
-        json.dump(quarterly_data, f, indent=2)
-    print(f">> Saved quarterly JSON data to: {json_file}")
-    
-    # Create MarketSwimmer format CSV for quarterly data
+
+    # Sort periods by year and quarter numerically
+    sorted_periods = sorted(quarterly_data.keys(), key=lambda x: (int(x[:4]), int(x[-1])))
+
+    # Calculate working capital change for each period
     periods = []
     net_incomes = []
     depreciations = []
     capexs = []
-    
-    for period, period_data in quarterly_data.items():
+    wc_changes = []
+    owner_earnings = []
+    prev_assets = None
+    prev_liab = None
+    for period in sorted_periods:
+        data = quarterly_data[period]
         periods.append(period)
-        # Use the actual column names from quarterly data
-        net_incomes.append(period_data.get('Net Income Common', 0))
-        # For now, use zeros for data we don't have in income statement
-        depreciations.append(0) 
-        capexs.append(0)
-    
+        net_incomes.append(data['Net Income'])
+        depreciations.append(data['Depreciation'])
+        capexs.append(data['CapEx'])
+        # Calculate WC change if possible
+        if prev_assets is not None and prev_liab is not None:
+            wc_change = (data['Current Assets'] - data['Current Liabilities']) - (prev_assets - prev_liab)
+        else:
+            wc_change = 0.0
+        wc_changes.append(wc_change)
+        # Owner Earnings = Net Income + Depreciation - CapEx - WC Change
+        oe = data['Net Income'] + data['Depreciation'] - data['CapEx'] - wc_change
+        owner_earnings.append(oe)
+        prev_assets = data['Current Assets']
+        prev_liab = data['Current Liabilities']
+
     quarterly_df = pd.DataFrame({
         'Period': periods,
         'Net Income': net_incomes,
         'Depreciation': depreciations,
         'CapEx': capexs,
-        'Working Capital Change': [0] * len(periods),
-        'Owner Earnings': net_incomes  # For now, just use net income
+        'Working Capital Change': wc_changes,
+        'Owner Earnings': owner_earnings
     })
-    
-    # Sort by period for chronological order
+
+    # Diagnostic: print first few period labels to verify granularity
+    print(f"[DIAGNOSTIC] First 10 period labels: {periods[:10]}")
+    print(f"[DIAGNOSTIC] All period labels: {periods}")
+
+    # Save to CSV
     quarterly_df = quarterly_df.sort_values('Period')
-    
     csv_file = output_path / f"owner_earnings_quarterly_{ticker.lower()}.csv"
     quarterly_df.to_csv(csv_file, index=False)
     print(f">> Saved MarketSwimmer quarterly CSV to: {csv_file}")
-    
     return quarterly_data
 
 def process_xlsx_to_annual_data(xlsx_file, ticker, output_path=Path("data")):

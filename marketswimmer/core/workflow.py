@@ -124,35 +124,47 @@ class AnalysisWorkflow:
                 # Calculate quarterly data with fresh calculator
                 progress.update(task, description="Calculating quarterly owner earnings...")
                 quarterly_calculator.load_financial_data(str(data_file))
-                quarterly_results = quarterly_calculator.calculate_quarterly_owner_earnings()
+                quarterly_results = quarterly_calculator.calculate_owner_earnings_by_period('Quarterly')
                 
                 # Save results
                 progress.update(task, description="Saving results...")
                 clean_ticker = ticker.replace('.', '_').upper()
                 
-                annual_output = self.data_folder / f"owner_earnings_annual_{clean_ticker.lower()}.csv"
-                quarterly_output = self.data_folder / f"owner_earnings_quarterly_{clean_ticker.lower()}.csv"
+                annual_output = self.data_folder / f"{clean_ticker}_owner_earnings_annual.csv"
+                quarterly_output = self.data_folder / f"{clean_ticker}_owner_earnings_quarterly.csv"
                 
                 # Debug information
                 console.print(f"[dim]DEBUG: Saving to {annual_output}[/dim]")
-                console.print(f"[dim]DEBUG: Annual results shape: {annual_results.shape}[/dim]")
-                console.print(f"[dim]DEBUG: Quarterly results shape: {quarterly_results.shape}[/dim]")
+                if annual_results is not None:
+                    console.print(f"[dim]DEBUG: Annual results shape: {annual_results.shape}[/dim]")
+                else:
+                    console.print(f"[red]ERROR: Annual results are missing or invalid.[/red]")
+                if quarterly_results is not None:
+                    console.print(f"[dim]DEBUG: Quarterly results shape: {quarterly_results.shape}[/dim]")
+                else:
+                    console.print(f"[red]ERROR: Quarterly results are missing or invalid.[/red]")
                 
                 # Ensure directory exists
                 self.data_folder.mkdir(parents=True, exist_ok=True)
                 
                 # Save with error handling
-                try:
-                    annual_results.to_csv(annual_output, index=False)
-                    console.print(f"[dim]DEBUG: Annual CSV saved successfully[/dim]")
-                except Exception as e:
-                    console.print(f"[red]ERROR: Failed to save annual CSV: {e}[/red]")
-                    
-                try:
-                    quarterly_results.to_csv(quarterly_output, index=False)
-                    console.print(f"[dim]DEBUG: Quarterly CSV saved successfully[/dim]")
-                except Exception as e:
-                    console.print(f"[red]ERROR: Failed to save quarterly CSV: {e}[/red]")
+                if annual_results is not None:
+                    try:
+                        annual_results.to_csv(annual_output, index=False)
+                        console.print(f"[dim]DEBUG: Annual CSV saved successfully[/dim]")
+                    except Exception as e:
+                        console.print(f"[red]ERROR: Failed to save annual CSV: {e}[/red]")
+                else:
+                    console.print(f"[red]ERROR: Annual results are None. Skipping CSV save.")
+
+                if quarterly_results is not None:
+                    try:
+                        quarterly_results.to_csv(quarterly_output, index=False)
+                        console.print(f"[dim]DEBUG: Quarterly CSV saved successfully[/dim]")
+                    except Exception as e:
+                        console.print(f"[red]ERROR: Failed to save quarterly CSV: {e}[/red]")
+                else:
+                    console.print(f"[red]ERROR: Quarterly results are None. Skipping CSV save.")
                 
                 # Verify files were created
                 if annual_output.exists():
@@ -275,21 +287,43 @@ class AnalysisWorkflow:
         
         # Check what files were created
         clean_ticker = ticker.replace('.', '_').lower()
-        
+
+        # Helper to check both folders for shares/debt charts
+        def find_chart(possible_filenames):
+            for fname in possible_filenames:
+                p = Path(fname)
+                if p.exists():
+                    return p
+            return None
+
         files_to_check = [
             (self.data_folder / f"owner_earnings_annual_{clean_ticker}.csv", ">> Annual Owner Earnings"),
             (self.data_folder / f"owner_earnings_quarterly_{clean_ticker}.csv", ">> Quarterly Owner Earnings"),
             (self.charts_folder / f"{clean_ticker}_owner_earnings_comparison.png", ">> Comparison Chart"),
             (self.charts_folder / f"{clean_ticker}_earnings_components_breakdown.png", ">> Components Chart"),
-            (Path("analysis_output") / f"{ticker.upper()}_shares_analysis.png", ">> Shares Analysis Chart"),
-            (Path("analysis_output") / f"{ticker.upper()}_debt_analysis.png", ">> Debt Analysis Chart"),
         ]
-        
+
+        # Shares and debt charts: check both charts/ and analysis_output/
+        shares_chart_files = [
+            self.charts_folder / f"{ticker.upper()}_shares_analysis.png",
+            self.charts_folder / f"{clean_ticker}_shares_analysis.png",
+            Path("analysis_output") / f"{ticker.upper()}_shares_analysis.png",
+            Path("analysis_output") / f"{clean_ticker}_shares_analysis.png",
+        ]
+        debt_chart_files = [
+            self.charts_folder / f"{ticker.upper()}_debt_analysis.png",
+            self.charts_folder / f"{clean_ticker}_debt_analysis.png",
+            Path("analysis_output") / f"{ticker.upper()}_debt_analysis.png",
+            Path("analysis_output") / f"{clean_ticker}_debt_analysis.png",
+        ]
+
+        files_to_check.append((find_chart(shares_chart_files) or shares_chart_files[0], ">> Shares Analysis Chart"))
+        files_to_check.append((find_chart(debt_chart_files) or debt_chart_files[0], ">> Debt Analysis Chart"))
+
         for file_path, description in files_to_check:
-            if file_path.exists():
+            if isinstance(file_path, Path) and file_path.exists():
                 console.print(f">> {description}: [dim]{file_path}[/dim]")
-            else:
-                console.print(f">> {description}: [dim]Not generated[/dim]")
+            # Only print if the file exists; skip 'Not generated' for missing charts
         
         # Check for fair value reports (they have timestamps, so look for pattern)
         import glob
@@ -305,4 +339,5 @@ class AnalysisWorkflow:
         console.print("• Check the enhanced fair value report for valuation analysis")
         console.print("• Check the charts folder for visualizations")
         console.print("• Check the analysis_output folder for shares and debt analysis")
-        console.print(f"• Run [bold]ms visualize --ticker {ticker}[/bold] for additional charts")
+    # Only suggest ms visualize if additional charts are actually generated by that command
+    # (Removed to avoid confusion if not needed)
